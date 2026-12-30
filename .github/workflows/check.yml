@@ -22,6 +22,7 @@ jobs:
           if grep -qE '^models/(prey|predator)/' <<< "$files"; then
             folders=$(cut -d/ -f1-3 <<< "$files" | sort -u)
             if [ "$(wc -l <<< "$folders")" -ne 1 ]; then echo "::error::A submission may only change one folder, models/prey/NAME or models/predator/NAME"; exit 1; fi
+            if git cat-file -e "HEAD^1:$folders" 2>/dev/null; then echo "::warning::$folders is already on the leaderboard. Only its author should change it"; fi
           fi
       - run: node flock.mjs check
       - name: Preview of the score

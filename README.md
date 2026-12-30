@@ -25,11 +25,11 @@ It is made by [Ioannis Lamprou](https://jlamprou.github.io/).
 
 `github`, `about` and `link` are optional. **There is no place on the leaderboard without the method.** You can put your training code in the same folder, or link to it.
 
-A check runs on the pull request. A person reads the method before it is merged; then the judge scores the model and the leaderboard updates.
+A check runs on the pull request. A person reads the method and looks at the changed files before it is merged; then the judge scores the model and the leaderboard updates.
 
 ## What a model sees and does
 
-Everybody decides 20 times a second. A model gets one row for each animal and has no memory between decisions.
+Everybody decides 20 times a second. A model gets one row for each animal and has no memory between decisions. Every bird decides alone: in every scored match the judge asks random birds again without the rest of the flock, and refuses a model that then answers differently.
 
 **Birds** take `[rows, 34]` and give `[rows, 2]`: turn (left is positive) and speed up, both from -1 to 1. A bird sees the world turned so that it always flies towards +x.
 

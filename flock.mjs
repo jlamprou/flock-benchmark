@@ -920,9 +920,23 @@ var root = process.cwd();
 var folder = (side, id) => join(root, "models", side, id);
 var fileOf = (side, id) => join(folder(side, id), "model.onnx");
 var entries = (side) => readdirSync(join(root, "models", side), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+function alone(pilot) {
+  const FEW = 4, some = new Float32Array(FEW * PREY_OBS), who = new Int32Array(FEW), fair = (v) => Math.min(1, Math.max(-1, v || 0));
+  return { act(obs, rows) {
+    const all = pilot.act(obs, rows);
+    for (let k = 0; k < FEW; k++) {
+      who[k] = Math.floor(Math.random() * rows);
+      some.set(obs.subarray(who[k] * PREY_OBS, (who[k] + 1) * PREY_OBS), k * PREY_OBS);
+    }
+    const again = pilot.act(some, FEW);
+    for (let k = 0; k < FEW * 2; k++) if (Math.abs(fair(again[k]) - fair(all[who[k >> 1] * 2 + (k & 1)])) > 1e-3) throw new Error("A bird decides differently when the others are not there. Every row must be answered on its own: birds may not know what others see, or which number they have");
+    return all;
+  } };
+}
 function load(side, name) {
   if (Object.hasOwn(RULES[side], name)) return RULES[side][name].pilot;
-  return network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side);
+  const pilot = network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side);
+  return side === "prey" ? alone(pilot) : pilot;
 }
 var clean = (v, most) => typeof v === "string" ? v.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, most) : "";
 function readCard(side, id) {
@@ -937,7 +951,7 @@ function readCard(side, id) {
   return card;
 }
 function check(path, side) {
-  const model = new Model(readFileSync(path)), pilot = network(model, side), t = performance.now(), looks = 40;
+  const model = new Model(readFileSync(path)), plain = network(model, side), pilot = side === "prey" ? alone(plain) : plain, t = performance.now(), looks = 40;
   const rules = WORLDS.Official.rules, sky = new Arena(rules, 1), still = RULES[other(side)][PANEL[side][0] in RULES[other(side)] ? PANEL[side][0] : "Boids"].pilot;
   for (let k = 0; k < looks; k++) {
     const mine = pilot.act(side === "prey" ? sky.preyObs : sky.predatorObs, side === "prey" ? sky.n : 1), theirs = still.act(side === "prey" ? sky.predatorObs : sky.preyObs, side === "prey" ? 1 : sky.n);
@@ -996,6 +1010,10 @@ async function judge() {
       return { id, hash: createHash("sha256").update(file).digest("hex").slice(0, 16), weights: new Model(file).numbers, ...card };
     })
   ]]));
+  for (const side of SIDES) for (const m of all[side]) {
+    const same = all[side].find((o) => o !== m && !m.rule && o.hash === m.hash);
+    if (same) throw new Error(`${side}/${m.id} and ${side}/${same.id} are the same model`);
+  }
   const jobs = /* @__PURE__ */ new Map(), add = (prey, predator, world, n) => {
     for (const seed of seeds(n)) jobs.set([prey, predator, world, seed].join("|"), { prey, predator, world, seed });
   };

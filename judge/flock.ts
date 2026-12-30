@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads"
-import { Arena, VERSION, WORLDS } from "../engine/engine"
+import { Arena, PREY_OBS, VERSION, WORLDS } from "../engine/engine"
 import { Model } from "../engine/onnx"
 import { RULES, match, network, type Pilot, type Result, type Side } from "../engine/play"
 
@@ -18,9 +18,22 @@ const entries = (side: Side) => readdirSync(join(root, "models", side), { withFi
 type Card = { name: string; author: string; method: string; github?: string; about?: string; link?: string }
 type Entry = Card & { id: string; hash: string; rule?: boolean; weights: number; score: number; error: number; worst: string; against: Record<string, number>; worlds: Record<string, number>; habits: Omit<Result, "catches">; everyone: Record<string, number> }
 
+// Every bird decides alone. But a model gets the whole flock at once, so it could pass on what others see, or give each
+// row a job of its own. So at every step a few birds, picked at random, are asked again without the rest of the flock
+function alone(pilot: Pilot): Pilot {
+  const FEW = 4, some = new Float32Array(FEW * PREY_OBS), who = new Int32Array(FEW), fair = (v: number) => Math.min(1, Math.max(-1, v || 0))
+  return { act(obs, rows) {
+    const all = pilot.act(obs, rows)
+    for (let k = 0; k < FEW; k++) { who[k] = Math.floor(Math.random() * rows); some.set(obs.subarray(who[k] * PREY_OBS, (who[k] + 1) * PREY_OBS), k * PREY_OBS) }
+    const again = pilot.act(some, FEW)
+    for (let k = 0; k < FEW * 2; k++) if (Math.abs(fair(again[k]) - fair(all[who[k >> 1] * 2 + (k & 1)])) > 1e-3) throw new Error("A bird decides differently when the others are not there. Every row must be answered on its own: birds may not know what others see, or which number they have")
+    return all
+  } }
+}
 function load(side: Side, name: string): Pilot {
   if (Object.hasOwn(RULES[side], name)) return RULES[side][name].pilot
-  return network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side)
+  const pilot = network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side)
+  return side === "prey" ? alone(pilot) : pilot
 }
 const clean = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, most) : "")
 // A place on the leaderboard takes three things: the trained model, a card, and the method behind it
@@ -36,7 +49,7 @@ function readCard(side: Side, id: string): Card {
   return card
 }
 function check(path: string, side: Side) {
-  const model = new Model(readFileSync(path)), pilot = network(model, side), t = performance.now(), looks = 40
+  const model = new Model(readFileSync(path)), plain = network(model, side), pilot = side === "prey" ? alone(plain) : plain, t = performance.now(), looks = 40
   // A real game, to see that it copes with real views and answers in time
   const rules = WORLDS.Official.rules, sky = new Arena(rules, 1), still = RULES[other(side)][PANEL[side][0] in RULES[other(side)] ? PANEL[side][0] : "Boids"].pilot
   for (let k = 0; k < looks; k++) { const mine = pilot.act(side === "prey" ? sky.preyObs : sky.predatorObs, side === "prey" ? sky.n : 1), theirs = still.act(side === "prey" ? sky.predatorObs : sky.preyObs, side === "prey" ? 1 : sky.n); if (!Array.from(mine).every(Number.isFinite)) throw new Error("The model answers with something that is not a number"); side === "prey" ? sky.step(mine, theirs) : sky.step(theirs, mine) }
@@ -76,6 +89,7 @@ async function judge() {
     ...Object.entries(RULES[side]).map(([id, r]) => ({ id, hash: "rule", rule: true, weights: 0, name: id, author: "Built in", method: "Hand-written rule", about: r.about })),
     ...entries(side).map((id) => { const card = readCard(side, id), file = readFileSync(fileOf(side, id)); return { id, hash: createHash("sha256").update(file).digest("hex").slice(0, 16), weights: new Model(file).numbers, ...card } }),
   ]])) as Record<Side, Entry[]>
+  for (const side of SIDES) for (const m of all[side]) { const same = all[side].find((o) => o !== m && !m.rule && o.hash === m.hash); if (same) throw new Error(`${side}/${m.id} and ${side}/${same.id} are the same model`) }
   // Every pairing is played once, even when both sides need it for their score
   const jobs = new Map<string, Job>(), add = (prey: string, predator: string, world: string, n: number) => { for (const seed of seeds(n)) jobs.set([prey, predator, world, seed].join("|"), { prey, predator, world, seed }) }
   for (const side of SIDES) for (const m of all[side]) if (!known(side, m.id, m.hash)) for (const foe of PANEL[side]) for (const world of Object.keys(WORLDS)) add(side === "prey" ? m.id : foe, side === "prey" ? foe : m.id, world, world === "Official" ? SEEDS : SEEDS / 2)
