@@ -251,6 +251,45 @@
    }
   },
   {
+   "id": "test-birds",
+   "hash": "089b8b5292708c37",
+   "weights": 6530,
+   "name": "Test birds",
+   "author": "Ioannis Lamprou",
+   "method": "PPO, small plain network",
+   "about": "A test of the submission process",
+   "github": "jlamprou",
+   "score": 142.5,
+   "error": 2.5,
+   "worst": "Ambusher",
+   "against": {
+    "Chaser": 138.8,
+    "Ambusher": 165.9,
+    "champion": 122.8
+   },
+   "worlds": {
+    "Official": 142.5,
+    "Fog": 171.8,
+    "No shelter": 165.9
+   },
+   "habits": {
+    "dives": 31.917,
+    "hits": 29,
+    "life": 23.938,
+    "tight": 0.384,
+    "alignment": 0.393,
+    "order": 0.191,
+    "gap": 0.096
+   },
+   "everyone": {
+    "Chaser": 138.8,
+    "Ambusher": 165.9,
+    "champion": 122.8,
+    "expert": 76.3,
+    "skilled": 69.7
+   }
+  },
+  {
    "id": "Straight",
    "hash": "rule",
    "rule": true,
@@ -330,6 +369,7 @@
     "Runaway": 98.4,
     "trained": 127.6,
     "Boids": 133.6,
+    "test-birds": 165.9,
     "Straight": 251.3
    }
   },
@@ -372,6 +412,7 @@
     "Runaway": 98.6,
     "trained": 82.8,
     "Boids": 125.8,
+    "test-birds": 138.8,
     "Straight": 242.4
    }
   },
@@ -414,6 +455,7 @@
     "Runaway": 64.1,
     "trained": 130.8,
     "Boids": 105,
+    "test-birds": 122.8,
     "Straight": 208.6
    }
   },
@@ -456,6 +498,7 @@
     "Runaway": 23.3,
     "trained": 46,
     "Boids": 47.5,
+    "test-birds": 76.3,
     "Straight": 112.1
    }
   },
@@ -498,6 +541,7 @@
     "Runaway": 20.3,
     "trained": 20.5,
     "Boids": 26,
+    "test-birds": 69.7,
     "Straight": 117.3
    }
   }
