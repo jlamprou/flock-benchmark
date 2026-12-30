@@ -1,6 +1,4 @@
-# Flock
-
-[![A flock of pale birds turns away from a red falcon in front of a low sun](docs/game.jpg)](https://jlamprou.github.io/play/)
+# [![Flock](docs/flock.jpg)](https://jlamprou.github.io/play/)
 
 An open benchmark for multi-agent reinforcement learning. 240 birds share one sky with one falcon. Train the birds to escape, or the falcon to hunt, and see how your model does against everybody else's.
 
