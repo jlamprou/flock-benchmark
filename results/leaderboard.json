@@ -17,6 +17,45 @@
  },
  "prey": [
   {
+   "id": "caring",
+   "hash": "84c321bee5416d14",
+   "weights": 6658,
+   "name": "Caring",
+   "author": "Ioannis Lamprou",
+   "method": "PPO, arms race, shared loss",
+   "about": "Minds when a neighbour is caught",
+   "github": "jlamprou",
+   "score": 59.4,
+   "error": 1.3,
+   "worst": "champion",
+   "against": {
+    "Chaser": 53.9,
+    "Ambusher": 57.5,
+    "champion": 66.9
+   },
+   "worlds": {
+    "Official": 59.4,
+    "Fog": 125.5,
+    "No shelter": 78.5
+   },
+   "habits": {
+    "dives": 28.25,
+    "hits": 21.75,
+    "life": 27.79,
+    "tight": 0.908,
+    "alignment": 0.898,
+    "order": 0.344,
+    "gap": 0.018
+   },
+   "everyone": {
+    "Chaser": 53.9,
+    "Ambusher": 57.5,
+    "champion": 66.9,
+    "expert": 13.7,
+    "skilled": 10.7
+   }
+  },
+  {
    "id": "solitary",
    "hash": "da83936e40ea3898",
    "weights": 6658,
