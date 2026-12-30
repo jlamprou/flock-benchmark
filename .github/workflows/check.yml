@@ -15,10 +15,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: A model only adds its own folder
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          files=$(git -c core.quotePath=false diff --name-only "$BASE"...HEAD)
+          # HEAD is the submission merged into the newest main, so its first parent is that main
+          files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
           echo "$files"
           if grep -qE '^models/(prey|predator)/' <<< "$files"; then
             folders=$(cut -d/ -f1-3 <<< "$files" | sort -u)
