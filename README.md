@@ -2,7 +2,7 @@
 
 An open benchmark for multi-agent reinforcement learning. 240 birds share one sky with one falcon. Train the birds to escape, or the falcon to hunt, and see how your model does against everybody else's.
 
-**[Try it in your browser: Flock Lab](https://jlamprou.github.io/play/lab/)** · [Leaderboard](https://jlamprou.github.io/play/lab/#leaderboard) · [Play the game](https://jlamprou.github.io/play/)
+**[Try it in your browser: Flock Lab](https://jlamprou.github.io/play/lab/)** · [Leaderboard](https://jlamprou.github.io/play/lab/#leaderboard) · [Play the game](https://jlamprou.github.io/play/) · [Questions and ideas](https://github.com/jlamprou/flock-benchmark/discussions)
 
 It is made by [Ioannis Lamprou](https://jlamprou.github.io/).
 
@@ -22,7 +22,7 @@ Put two models side by side to see how each one takes the same attack, and what 
 
 ## Send in a model
 
-1. Train it with any method you like. `python/flock.py` is the sky in PyTorch and runs many games at once; `python/train.py` is a small example. Both need only PyTorch.
+1. Train it with any method you like. `python/flock.py` is the sky in PyTorch and runs many games at once. `python/train.py` is a small example that trains birds, and `python/train_falcon.py` one that trains a falcon. They need only PyTorch. Ten minutes without a graphics card give a falcon that scores about 110. It hardly catches Solitary birds, about 10 a minute where the hand-written Ambusher gets 70, so there is a lot left to win.
 2. Export it as ONNX: `flock.export(net, "my-birds.onnx", "prey")`. If that fails on your version of PyTorch, install the `onnx` package.
 3. Try it: drop the file into [Flock Lab](https://jlamprou.github.io/play/lab/), or run `node flock.mjs check my-birds.onnx prey` and `node flock.mjs play my-birds.onnx champion`. That needs Node 20 or newer, and nothing else.
 4. Open a pull request that adds one folder, `models/prey/my-birds/` or `models/predator/my-falcon/`, with three files:
@@ -93,6 +93,20 @@ Catches a minute, in 60-second matches from the same starting positions for ever
 *The leaderboard on 30 December 2026. [See it live](https://jlamprou.github.io/play/lab/#leaderboard).*
 
 Limits: 4 MB, 1 million weights, 60 ms for one decision of all birds. Models are data: the judge has its own small ONNX reader and never runs submitted code. The reader limits how much memory and work a file can ask for.
+
+## Related work
+
+That animals which only learn to escape can end up in flocks is known. What this benchmark adds is a common yardstick: one fixed world, the same opponents for everyone, secret starting positions, and a leaderboard that anybody can join.
+
+- Hamilton, [Geometry for the selfish herd](https://doi.org/10.1016/0022-5193%2871%2990189-5) (1971): why animals that only care about themselves gather.
+- Reynolds, [Flocks, herds and schools](https://doi.org/10.1145/37401.37406) (1987): the three rules of Boids. The Boids on the leaderboard follow them, and flee.
+- Hahn et al., [Emergent escape-based flocking behavior using multi-agent reinforcement learning](https://doi.org/10.1162/isal_a_00226) (2019): SELFish, agents that only learn to survive and end up flocking. The Selfish birds here are not theirs.
+- Ivanov and Palamas, [Collective adaptation in multi-agent systems](https://arxiv.org/abs/2209.06338) (2022): how a predator that gets confused shapes swarms.
+- Li, Li and Zhao, [Predator-prey survival pressure is sufficient to evolve swarming behaviors](https://doi.org/10.1088/1367-2630/acf33a) (2023): both sides learn, and are only rewarded for catching and for not being caught.
+- Monter et al., [Dynamics and risk sharing in groups of selfish individuals](https://doi.org/10.1016/j.jtbi.2023.111433) (2023): the selfish herd, learned.
+- Kölle et al., [Aquarium](https://arxiv.org/abs/2401.07056) (2024): an open environment for predators and prey that works with PettingZoo.
+
+Is something missing? [Tell us](https://github.com/jlamprou/flock-benchmark/discussions).
 
 ## For developers
 
