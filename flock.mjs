@@ -1,7 +1,7 @@
 // judge/flock.ts
 import { createHash } from "crypto";
 import { availableParallelism } from "os";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { fileURLToPath } from "url";
 import { Worker, isMainThread, parentPort, workerData } from "worker_threads";
@@ -348,7 +348,7 @@ function readTensor(b) {
   let name = "", type = 1, raw;
   const s = [], values = [];
   new Reader(b).each((f, v2, bytes) => {
-    if (f === 1) s.push(...packed(v2, bytes));
+    if (f === 1) for (const x of packed(v2, bytes)) s.push(x);
     else if (f === 2) type = v2;
     else if (f === 4) for (const x of bytes.length === 4 && v2 ? [v2] : floats(bytes)) values.push(x);
     else if (f === 5 || f === 7) for (const x of packed(v2, bytes)) values.push(x);
@@ -356,7 +356,8 @@ function readTensor(b) {
     else if (f === 9) raw = bytes;
     else if (f === 13 || f === 14) throw new Error("The weights must be inside the file, not in a second one");
   });
-  const n = s.reduce((x, y) => x * y, 1);
+  const n = size(s);
+  if (!raw && values.length !== n) throw new Error("Some weights are missing");
   if (!raw) return [name, { s, d: type === 7 ? Float64Array.from(values) : Float32Array.from(values) }];
   const v = new DataView(raw.buffer, raw.byteOffset, raw.length), read = {
     1: [4, (i) => v.getFloat32(i * 4, true)],
@@ -386,15 +387,28 @@ function readNode(b) {
         else if (g === 3) a.i = v;
         else if (g === 4) a.s = text.decode(inner);
         else if (g === 5) a.t = readTensor(inner)[1];
-        else if (g === 7) (a.floats ??= []).push(...inner.length === 4 ? [v] : floats(inner));
-        else if (g === 8) (a.ints ??= []).push(...packed(v, inner));
+        else if (g === 7) for (const x of inner.length === 4 ? [v] : floats(inner)) (a.floats ??= []).push(x);
+        else if (g === 8) for (const x of packed(v, inner)) (a.ints ??= []).push(x);
       });
       node.attr[name] = a;
     }
   });
   return node;
 }
-var size = (s) => s.reduce((a, b) => a * b, 1);
+var MOST = { table: 5e7, made: 5e8, work: 2e10, layers: 5e3 };
+var made = 0;
+var worked = 0;
+var working = (n) => {
+  if ((worked += n) > MOST.work) throw new Error("The model takes too many calculations");
+};
+var making = (n) => {
+  if ((made += n) > MOST.made) throw new Error("The model needs too much memory");
+};
+var size = (s) => {
+  const n = s.reduce((a, b) => a * b, 1);
+  if (s.length > 12 || !(n >= 0 && n <= MOST.table) || !Number.isInteger(n)) throw new Error("A layer is too large");
+  return n;
+};
 var steps = (s) => {
   const out = new Array(s.length);
   let k = 1;
@@ -416,11 +430,7 @@ function floats32(n) {
   }
   return shelf[taken++] = new Float32Array(n);
 }
-var make = (s) => {
-  const n = size(s);
-  if (!(n >= 0 && n < 5e7)) throw new Error("A layer is too large");
-  return { s, d: floats32(n) };
-};
+var make = (s) => ({ s, d: floats32(size(s)) });
 function walk(s, from, visit) {
   const strides = from.map((f) => {
     const st = steps(f), pad = s.length - f.length;
@@ -505,7 +515,9 @@ function times(a, b) {
   }
   const x = a.s.length === 1 ? [1, ...a.s] : a.s, y = b.s.length === 1 ? [...b.s, 1] : b.s, m = x.at(-2), k = x.at(-1), n = y.at(-1);
   if (y.at(-2) !== k) throw new Error(`Shapes do not fit together: [${a.s}] times [${b.s}]`);
-  const rest = shared(x.slice(0, -2), y.slice(0, -2)), out = make([...rest, m, n]), o = out.d, p = a.d, q = b.d;
+  const rest = shared(x.slice(0, -2), y.slice(0, -2)), out = make([...rest, m, n]);
+  working(out.d.length * k);
+  const o = out.d, p = a.d, q = b.d;
   walk(rest, [x.slice(0, -2), y.slice(0, -2)], (i, [u, v]) => {
     table(o, i * m * n, p, u * m * k, q, v * k * n, m, k, n);
   });
@@ -673,13 +685,17 @@ var OPS = {
     return { s, d };
   },
   Split: ([x, sizes], a, node) => {
-    const k = axisOf(a.axis?.i ?? 0, x.s.length), n = node.out.length, by = list(sizes, a.split) ?? Array.from({ length: n }, (_, i) => Math.min(Math.ceil(x.s[k] / n), x.s[k] - i * Math.ceil(x.s[k] / n)));
+    const k = axisOf(a.axis?.i ?? 0, x.s.length), n = node.out.length, fits = (v) => {
+      if (v.some((q) => !(q >= 0)) || v.reduce((p, q) => p + q, 0) !== x.s[k]) throw new Error("A split does not fit");
+      return v;
+    }, by = fits(list(sizes, a.split) ?? Array.from({ length: n }, (_, i) => Math.min(Math.ceil(x.s[k] / n), x.s[k] - i * Math.ceil(x.s[k] / n))));
     let at = 0;
     return by.map((v) => pick(x, whole(Array.from({ length: v }, () => at++)), k));
   },
   Slice: ([x, from, to, axes, by], a) => {
     let out = x;
     const f = list(from, a.starts), t = list(to, a.ends), ax = list(axes, a.axes) ?? f.map((_, i) => i), st = list(by) ?? f.map(() => 1);
+    if (st.some((v) => !v)) throw new Error("A slice cannot stand still");
     ax.forEach((v, i) => {
       const k = axisOf(v, x.s.length), n = x.s[k], fix = (p, low, high) => Math.min(high, Math.max(low, p < 0 ? p + n : p)), go = [];
       if (st[i] > 0) for (let p = fix(f[i], 0, n), e = fix(t[i], 0, n); p < e; p += st[i]) go.push(p);
@@ -728,6 +744,7 @@ var OPS = {
   },
   Range: ([a, b, c]) => {
     const n = Math.max(0, Math.ceil((b.d[0] - a.d[0]) / c.d[0]));
+    size([n]);
     return { s: [n], d: Float64Array.from({ length: n }, (_, i) => a.d[0] + i * c.d[0]) };
   }
 };
@@ -743,6 +760,7 @@ var Model = class {
   // what comes out of its activation functions, from first to last
   constructor(file, limits = LIMITS) {
     const b = file instanceof Uint8Array ? file : new Uint8Array(file);
+    made = worked = 0;
     if (b.length > limits.bytes) throw new Error(`The file is larger than ${limits.bytes / 1e6} MB`);
     let graph;
     new Reader(b).each((f, _, bytes) => {
@@ -777,6 +795,7 @@ var Model = class {
         else this.outputs.push(name);
       }
     });
+    if (this.nodes.length > MOST.layers) throw new Error("The model has too many layers");
     this.inputs = inputs.filter((i) => !this.fixed.has(i.name));
     if (this.numbers > limits.numbers) throw new Error(`The model has ${this.numbers.toLocaleString("en")} weights; the limit is ${limits.numbers.toLocaleString("en")}`);
     const missing = [...new Set(this.nodes.map((n) => n.op))].filter((op) => !Object.hasOwn(OPS, op));
@@ -801,7 +820,10 @@ var Model = class {
     }
   }
   work(n, values) {
-    const made = OPS[n.op](n.in.map((i) => i ? values.get(i) : void 0), n.attr, n), all = Array.isArray(made) ? made : [made];
+    const given = n.in.map((i) => i ? values.get(i) : void 0);
+    working(given.reduce((sum, t) => sum + (t ? t.d.length : 0), 0) * 8);
+    const got = OPS[n.op](given, n.attr, n), all = Array.isArray(got) ? got : [got];
+    for (const t of all) making(t.d.length);
     n.out.forEach((name, i) => {
       if (all[i]) values.set(name, all[i]);
     });
@@ -817,7 +839,7 @@ var Model = class {
       this.shelves.set(rows, []);
     }
     shelf = this.shelves.get(rows);
-    taken = 0;
+    taken = made = worked = 0;
     try {
       for (const n of this.nodes) this.work(n, values);
     } finally {
@@ -938,9 +960,28 @@ function load(side, name) {
   const pilot = network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side);
   return side === "prey" ? alone(pilot) : pilot;
 }
-var clean = (v, most) => typeof v === "string" ? v.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, most) : "";
+var clean = (v, most) => typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069<>`]/g, "").replace(/::+/g, ":").trim().slice(0, most) : "";
+var TEXT = /^[\w][\w.-]{0,60}\.(md|py|json|txt|toml|ya?ml)$/i;
+function tidy(at, dir) {
+  const all = readdirSync(dir);
+  let bytes = 0;
+  if (all.length > 20) throw new Error(`${at} has more than 20 files. Please link to your code instead`);
+  for (const f of all) {
+    const s = lstatSync(join(dir, f));
+    if (!s.isFile()) throw new Error(`${at}/${f} is not an ordinary file. No folders and no links to other files, please`);
+    if (f === "model.onnx") {
+      if (s.size > LIMITS.bytes) throw new Error(`${at}/${f} is larger than ${LIMITS.bytes / 1e6} MB`);
+      continue;
+    }
+    if (!TEXT.test(f)) throw new Error(`${at}/${f} is not allowed. Only model.onnx, and text: .md .py .json .txt .toml .yml`);
+    if (readFileSync(join(dir, f)).includes(0)) throw new Error(`${at}/${f} is not a text file`);
+    bytes += s.size;
+  }
+  if (bytes > 3e5) throw new Error(`The texts in ${at} are larger than 300 kB together. Please link to your code instead`);
+}
 function readCard(side, id) {
   const at = `models/${side}/${id}`, dir = folder(side, id);
+  tidy(at, dir);
   for (const [f, why] of [["model.onnx", "the trained model"], ["card.json", "who made it"], ["method.md", "how it was made"]]) if (!existsSync(join(dir, f))) throw new Error(`${at}/${f} is missing: ${why}`);
   const c = JSON.parse(readFileSync(join(dir, "card.json"), "utf8")), card = { name: clean(c.name, 30), author: clean(c.author, 40), method: clean(c.method, 60), about: clean(c.about, 160) };
   if (!card.name || !card.author || !card.method) throw new Error(`${at}/card.json needs a "name", an "author" and a "method"`);
@@ -954,6 +995,7 @@ function check(path, side) {
   const model = new Model(readFileSync(path)), plain = network(model, side), pilot = side === "prey" ? alone(plain) : plain, t = performance.now(), looks = 40;
   const rules = WORLDS.Official.rules, sky = new Arena(rules, 1), still = RULES[other(side)][PANEL[side][0] in RULES[other(side)] ? PANEL[side][0] : "Boids"].pilot;
   for (let k = 0; k < looks; k++) {
+    if (performance.now() - t > 60 * looks + 1e3) throw new Error("Too slow: the limit is 60 ms for one decision of everybody");
     const mine = pilot.act(side === "prey" ? sky.preyObs : sky.predatorObs, side === "prey" ? sky.n : 1), theirs = still.act(side === "prey" ? sky.predatorObs : sky.preyObs, side === "prey" ? 1 : sky.n);
     if (!Array.from(mine).every(Number.isFinite)) throw new Error("The model answers with something that is not a number");
     side === "prey" ? sky.step(mine, theirs) : sky.step(theirs, mine);
@@ -1054,7 +1096,7 @@ if (isMainThread) {
   try {
     if (what === "check") {
       const files = rest[0] ? [[sideOf(rest[0]), rest[0]]] : SIDES.flatMap((s) => entries(s).map((id) => {
-        if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) || Object.hasOwn(RULES[s], id)) throw new Error(`${id}: use only small letters, digits and - in the folder name`);
+        if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) || Object.hasOwn(RULES[s], id) || id in {}) throw new Error(`${id}: use only small letters, digits and - in the folder name`);
         readCard(s, id);
         return [s, fileOf(s, id)];
       }));

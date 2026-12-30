@@ -1,12 +1,12 @@
 // The judge. check: is this model allowed? play: one pairing. judge: score every model and write the leaderboard.
 import { createHash } from "node:crypto"
 import { availableParallelism } from "node:os"
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads"
 import { Arena, PREY_OBS, VERSION, WORLDS } from "../engine/engine"
-import { Model } from "../engine/onnx"
+import { LIMITS, Model } from "../engine/onnx"
 import { RULES, match, network, type Pilot, type Result, type Side } from "../engine/play"
 
 const SIDES: Side[] = ["prey", "predator"], SECONDS = 60, SEEDS = 8
@@ -35,10 +35,27 @@ function load(side: Side, name: string): Pilot {
   const pilot = network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side)
   return side === "prey" ? alone(pilot) : pilot
 }
-const clean = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, most) : "")
+const clean = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069<>`]/g, "").replace(/::+/g, ":").trim().slice(0, most) : "")
+// Next to the three files there may be training code to read. Nothing that runs by itself, hides something or points elsewhere
+const TEXT = /^[\w][\w.-]{0,60}\.(md|py|json|txt|toml|ya?ml)$/i
+function tidy(at: string, dir: string) {
+  const all = readdirSync(dir)
+  let bytes = 0
+  if (all.length > 20) throw new Error(`${at} has more than 20 files. Please link to your code instead`)
+  for (const f of all) {
+    const s = lstatSync(join(dir, f))
+    if (!s.isFile()) throw new Error(`${at}/${f} is not an ordinary file. No folders and no links to other files, please`)
+    if (f === "model.onnx") { if (s.size > LIMITS.bytes) throw new Error(`${at}/${f} is larger than ${LIMITS.bytes / 1e6} MB`); continue }
+    if (!TEXT.test(f)) throw new Error(`${at}/${f} is not allowed. Only model.onnx, and text: .md .py .json .txt .toml .yml`)
+    if (readFileSync(join(dir, f)).includes(0)) throw new Error(`${at}/${f} is not a text file`)
+    bytes += s.size
+  }
+  if (bytes > 3e5) throw new Error(`The texts in ${at} are larger than 300 kB together. Please link to your code instead`)
+}
 // A place on the leaderboard takes three things: the trained model, a card, and the method behind it
 function readCard(side: Side, id: string): Card {
   const at = `models/${side}/${id}`, dir = folder(side, id)
+  tidy(at, dir)
   for (const [f, why] of [["model.onnx", "the trained model"], ["card.json", "who made it"], ["method.md", "how it was made"]]) if (!existsSync(join(dir, f))) throw new Error(`${at}/${f} is missing: ${why}`)
   const c = JSON.parse(readFileSync(join(dir, "card.json"), "utf8")), card: Card = { name: clean(c.name, 30), author: clean(c.author, 40), method: clean(c.method, 60), about: clean(c.about, 160) }
   if (!card.name || !card.author || !card.method) throw new Error(`${at}/card.json needs a "name", an "author" and a "method"`)
@@ -52,7 +69,7 @@ function check(path: string, side: Side) {
   const model = new Model(readFileSync(path)), plain = network(model, side), pilot = side === "prey" ? alone(plain) : plain, t = performance.now(), looks = 40
   // A real game, to see that it copes with real views and answers in time
   const rules = WORLDS.Official.rules, sky = new Arena(rules, 1), still = RULES[other(side)][PANEL[side][0] in RULES[other(side)] ? PANEL[side][0] : "Boids"].pilot
-  for (let k = 0; k < looks; k++) { const mine = pilot.act(side === "prey" ? sky.preyObs : sky.predatorObs, side === "prey" ? sky.n : 1), theirs = still.act(side === "prey" ? sky.predatorObs : sky.preyObs, side === "prey" ? 1 : sky.n); if (!Array.from(mine).every(Number.isFinite)) throw new Error("The model answers with something that is not a number"); side === "prey" ? sky.step(mine, theirs) : sky.step(theirs, mine) }
+  for (let k = 0; k < looks; k++) { if (performance.now() - t > 60 * looks + 1000) throw new Error("Too slow: the limit is 60 ms for one decision of everybody"); const mine = pilot.act(side === "prey" ? sky.preyObs : sky.predatorObs, side === "prey" ? sky.n : 1), theirs = still.act(side === "prey" ? sky.predatorObs : sky.preyObs, side === "prey" ? 1 : sky.n); if (!Array.from(mine).every(Number.isFinite)) throw new Error("The model answers with something that is not a number"); side === "prey" ? sky.step(mine, theirs) : sky.step(theirs, mine) }
   const ms = (performance.now() - t) / looks
   if (ms > 60) throw new Error(`Too slow: ${ms.toFixed(0)} ms for one decision of everybody. The limit is 60`)
   return { weights: model.numbers, ms }
@@ -120,7 +137,7 @@ if (isMainThread) {
   const [what, ...rest] = process.argv.slice(2), sideOf = (p: string): Side => { const s = (rest[1] as Side) ?? SIDES.find((s) => p.replaceAll("\\", "/").split("/").includes(s)); if (!SIDES.includes(s)) throw new Error("Say which side it is: node flock.mjs check my.onnx prey"); return s }
   try {
     if (what === "check") {
-      const files = rest[0] ? [[sideOf(rest[0]), rest[0]] as const] : SIDES.flatMap((s) => entries(s).map((id) => { if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) || Object.hasOwn(RULES[s], id)) throw new Error(`${id}: use only small letters, digits and - in the folder name`); readCard(s, id); return [s, fileOf(s, id)] as const }))
+      const files = rest[0] ? [[sideOf(rest[0]), rest[0]] as const] : SIDES.flatMap((s) => entries(s).map((id) => { if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) || Object.hasOwn(RULES[s], id) || id in {}) throw new Error(`${id}: use only small letters, digits and - in the folder name`); readCard(s, id); return [s, fileOf(s, id)] as const }))
       for (const [s, f] of files) { const r = check(f, s); console.log(`ok  ${f.replaceAll("\\", "/").split("/").slice(-3).join("/")}  ${r.weights.toLocaleString("en")} weights, ${r.ms.toFixed(1)} ms a decision`) }
     } else if (what === "play") {
       const world = rest[2] ?? "Official"

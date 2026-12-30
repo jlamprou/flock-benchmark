@@ -23,7 +23,7 @@ It is made by [Ioannis Lamprou](https://jlamprou.github.io/).
 { "name": "My birds", "author": "Your name", "github": "you", "method": "PPO, attention network", "about": "One sentence", "link": "https://your.paper" }
 ```
 
-`github`, `about` and `link` are optional. **There is no place on the leaderboard without the method.** You can put your training code in the same folder, or link to it.
+`github`, `about` and `link` are optional. **There is no place on the leaderboard without the method.** You can put your training code in the same folder, or link to it: up to 20 text files (`.md .py .json .txt .toml .yml`), 300 kB together, no other folders inside.
 
 A check runs on the pull request. A person reads the method and looks at the changed files before it is merged; then the judge scores the model and the leaderboard updates.
 
@@ -74,7 +74,7 @@ Catches a minute, in 60-second matches from the same starting positions for ever
 - The score is the average over 8 matches with each of them, in the Official world. ± is the standard error over the 8 starts.
 - Two more worlds show how a model copes with something new. They do not count towards the score: **Fog** (birds see half as far) and **No shelter** (a group gives no protection).
 
-Limits: 4 MB, 1 million weights, 60 ms for one decision of all birds. Models are data: the judge has its own small ONNX reader and never runs submitted code.
+Limits: 4 MB, 1 million weights, 60 ms for one decision of all birds. Models are data: the judge has its own small ONNX reader and never runs submitted code. The reader limits how much memory and work a file can ask for.
 
 ## For developers
 
