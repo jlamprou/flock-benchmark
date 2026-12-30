@@ -1,0 +1,132 @@
+// The judge. check: is this model allowed? play: one pairing. judge: score every model and write the leaderboard.
+import { createHash } from "node:crypto"
+import { availableParallelism } from "node:os"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads"
+import { Arena, VERSION, WORLDS } from "../engine/engine"
+import { Model } from "../engine/onnx"
+import { RULES, match, network, type Pilot, type Result, type Side } from "../engine/play"
+
+const SIDES: Side[] = ["prey", "predator"], SECONDS = 60, SEEDS = 8
+// The opponents every model is scored against. They stay the same, so a score never changes because somebody else joined
+const PANEL: Record<Side, string[]> = { prey: ["Chaser", "Ambusher", "champion"], predator: ["Straight", "Boids", "trained", "solitary"] }
+const other = (s: Side): Side => (s === "prey" ? "predator" : "prey")
+const root = process.cwd(), folder = (side: Side, id: string) => join(root, "models", side, id), fileOf = (side: Side, id: string) => join(folder(side, id), "model.onnx")
+const entries = (side: Side) => readdirSync(join(root, "models", side), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()
+type Card = { name: string; author: string; method: string; github?: string; about?: string; link?: string }
+type Entry = Card & { id: string; hash: string; rule?: boolean; weights: number; score: number; error: number; worst: string; against: Record<string, number>; worlds: Record<string, number>; habits: Omit<Result, "catches">; everyone: Record<string, number> }
+
+function load(side: Side, name: string): Pilot {
+  if (Object.hasOwn(RULES[side], name)) return RULES[side][name].pilot
+  return network(new Model(readFileSync(name.endsWith(".onnx") ? name : fileOf(side, name))), side)
+}
+const clean = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, most) : "")
+// A place on the leaderboard takes three things: the trained model, a card, and the method behind it
+function readCard(side: Side, id: string): Card {
+  const at = `models/${side}/${id}`, dir = folder(side, id)
+  for (const [f, why] of [["model.onnx", "the trained model"], ["card.json", "who made it"], ["method.md", "how it was made"]]) if (!existsSync(join(dir, f))) throw new Error(`${at}/${f} is missing: ${why}`)
+  const c = JSON.parse(readFileSync(join(dir, "card.json"), "utf8")), card: Card = { name: clean(c.name, 30), author: clean(c.author, 40), method: clean(c.method, 60), about: clean(c.about, 160) }
+  if (!card.name || !card.author || !card.method) throw new Error(`${at}/card.json needs a "name", an "author" and a "method"`)
+  if (/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(c.github ?? "")) card.github = c.github
+  if (/^https:\/\/[^\s"'<>]{4,190}$/.test(c.link ?? "")) card.link = c.link
+  const parts = new Map(readFileSync(join(dir, "method.md"), "utf8").replace(/<!--[\s\S]*?-->/g, "").split(/^## +/m).slice(1).map((p) => [p.split("\n")[0].trim().toLowerCase(), p.split("\n").slice(1).join(" ").trim()]))
+  for (const [part, least] of [["method", 100], ["training", 60], ["code", 10]] as const) if ((parts.get(part)?.length ?? 0) < least) throw new Error(`${at}/method.md needs a longer "## ${part[0].toUpperCase() + part.slice(1)}" part. See models/TEMPLATE.md`)
+  return card
+}
+function check(path: string, side: Side) {
+  const model = new Model(readFileSync(path)), pilot = network(model, side), t = performance.now(), looks = 40
+  // A real game, to see that it copes with real views and answers in time
+  const rules = WORLDS.Official.rules, sky = new Arena(rules, 1), still = RULES[other(side)][PANEL[side][0] in RULES[other(side)] ? PANEL[side][0] : "Boids"].pilot
+  for (let k = 0; k < looks; k++) { const mine = pilot.act(side === "prey" ? sky.preyObs : sky.predatorObs, side === "prey" ? sky.n : 1), theirs = still.act(side === "prey" ? sky.predatorObs : sky.preyObs, side === "prey" ? 1 : sky.n); if (!Array.from(mine).every(Number.isFinite)) throw new Error("The model answers with something that is not a number"); side === "prey" ? sky.step(mine, theirs) : sky.step(theirs, mine) }
+  const ms = (performance.now() - t) / looks
+  if (ms > 60) throw new Error(`Too slow: ${ms.toFixed(0)} ms for one decision of everybody. The limit is 60`)
+  return { weights: model.numbers, ms }
+}
+
+type Job = { prey: string; predator: string; world: string; seed: number }
+type Done = Job & { result: Result }
+if (!isMainThread) {
+  const pilots = new Map<string, Pilot>(), get = (s: Side, n: string) => { const k = s + n; if (!pilots.has(k)) pilots.set(k, load(s, n)); return pilots.get(k)! }
+  parentPort!.on("message", (j: Job) => {
+    parentPort!.postMessage({ ...j, result: match(WORLDS[j.world].rules, j.seed, workerData.seconds, get("prey", j.prey), get("predator", j.predator)) })
+  })
+}
+function run(jobs: Job[], seconds = SECONDS) {
+  return new Promise<Done[]>((yes, no) => {
+    const done: Done[] = [], n = Math.min(jobs.length, Math.max(1, availableParallelism() - 1)), left = [...jobs]
+    if (!jobs.length) return yes(done)
+    const crew = Array.from({ length: n }, () => new Worker(fileURLToPath(import.meta.url), { workerData: { seconds } }))
+    for (const w of crew) {
+      const next = () => { const j = left.shift(); if (j) w.postMessage(j) }
+      w.on("error", (e) => { crew.forEach((c) => c.terminate()); no(e) })
+      w.on("message", (d: Done) => { done.push(d); if (done.length === jobs.length) { crew.forEach((c) => c.terminate()); yes(done) } else next() })
+      next()
+    }
+  })
+}
+const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length, round = (v: number, by = 10) => Math.round(v * by) / by
+const seeds = (n: number) => Array.from({ length: n }, (_, i) => 1000 + i)
+
+async function judge() {
+  const path = join(root, "results", "leaderboard.json"), old = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined
+  const known = (side: Side, id: string, hash: string): Entry | undefined => (old?.version === VERSION && old.seeds === SEEDS ? old[side].find((e: Entry) => e.id === id && e.hash === hash) : undefined)
+  const all = Object.fromEntries(SIDES.map((side) => [side, [
+    ...Object.entries(RULES[side]).map(([id, r]) => ({ id, hash: "rule", rule: true, weights: 0, name: id, author: "Built in", method: "Hand-written rule", about: r.about })),
+    ...entries(side).map((id) => { const card = readCard(side, id), file = readFileSync(fileOf(side, id)); return { id, hash: createHash("sha256").update(file).digest("hex").slice(0, 16), weights: new Model(file).numbers, ...card } }),
+  ]])) as Record<Side, Entry[]>
+  // Every pairing is played once, even when both sides need it for their score
+  const jobs = new Map<string, Job>(), add = (prey: string, predator: string, world: string, n: number) => { for (const seed of seeds(n)) jobs.set([prey, predator, world, seed].join("|"), { prey, predator, world, seed }) }
+  for (const side of SIDES) for (const m of all[side]) if (!known(side, m.id, m.hash)) for (const foe of PANEL[side]) for (const world of Object.keys(WORLDS)) add(side === "prey" ? m.id : foe, side === "prey" ? foe : m.id, world, world === "Official" ? SEEDS : SEEDS / 2)
+  // Everybody meets everybody, for the big table. This never changes a score
+  for (const p of all.prey) for (const q of all.predator) if (known("prey", p.id, p.hash)?.everyone[q.id] === undefined || !known("predator", q.id, q.hash)) add(p.id, q.id, "Official", 3)
+  // The slowest first, so that no worker is left with a long one at the end
+  const size = (j: Job) => all.prey.find((m) => m.id === j.prey)!.weights * 240 + all.predator.find((m) => m.id === j.predator)!.weights
+  const queue = [...jobs.values()].sort((a, b) => size(b) - size(a))
+  const t = Date.now(), done = await run(queue)
+  for (const side of SIDES) all[side] = all[side].map((m) => {
+    const was = known(side, m.id, m.hash), foeSide = other(side), played = done.filter((d) => d[side] === m.id), mine = played.filter((d) => PANEL[side].includes(d[foeSide])), at = (w: string, foe?: string) => mine.filter((d) => d.world === w && (!foe || d[foeSide] === foe)).map((d) => d.result)
+    const everyone: Record<string, number> = {}
+    for (const foe of all[foeSide]) { const r = played.filter((d) => d.world === "Official" && d[foeSide] === foe.id).map((d) => d.result.catches); everyone[foe.id] = r.length ? round(mean(r)) : was!.everyone[foe.id] }
+    if (was) return { ...was, ...m, everyone }
+    const classic = at("Official"), per = seeds(SEEDS).map((s) => mean(mine.filter((d) => d.world === "Official" && d.seed === s).map((d) => d.result.catches))), score = mean(per)
+    const against = Object.fromEntries(PANEL[side].map((f) => [f, round(mean(at("Official", f).map((r) => r.catches)))]))
+    const habits = Object.fromEntries((["dives", "hits", "life", "tight", "alignment", "order", "gap"] as const).map((k) => [k, round(mean(classic.map((r) => r[k])), 1000)])) as Entry["habits"]
+    const worst = Object.entries(against).sort((a, b) => (side === "prey" ? b[1] - a[1] : a[1] - b[1]))[0][0]
+    return { ...m, score: round(score), error: round(Math.sqrt(per.reduce((a, v) => a + (v - score) ** 2, 0) / (SEEDS - 1) / SEEDS)), worst, against, worlds: Object.fromEntries(Object.keys(WORLDS).map((w) => [w, round(mean(at(w).map((r) => r.catches)))])), habits, everyone }
+  }).sort((a, b) => (side === "prey" ? a.score - b.score : b.score - a.score))
+  mkdirSync(join(root, "results"), { recursive: true })
+  writeFileSync(path, JSON.stringify({ version: VERSION, seeds: SEEDS, seconds: SECONDS, panel: PANEL, ...all }, null, 1) + "\n")
+  console.log(`${jobs.size} matches in ${((Date.now() - t) / 1000).toFixed(0)} s`)
+  for (const side of SIDES) { console.log(`\n${side} (catches a minute, ${side === "prey" ? "fewer" : "more"} is better)`); for (const e of all[side]) console.log(`  ${e.name.padEnd(12)} ${e.score.toFixed(1).padStart(6)} ± ${e.error.toFixed(1)}   ${Object.entries(e.worlds).map(([w, v]) => `${w} ${v}`).join("  ")}`) }
+}
+
+if (isMainThread) {
+  const [what, ...rest] = process.argv.slice(2), sideOf = (p: string): Side => { const s = (rest[1] as Side) ?? SIDES.find((s) => p.replaceAll("\\", "/").split("/").includes(s)); if (!SIDES.includes(s)) throw new Error("Say which side it is: node flock.mjs check my.onnx prey"); return s }
+  try {
+    if (what === "check") {
+      const files = rest[0] ? [[sideOf(rest[0]), rest[0]] as const] : SIDES.flatMap((s) => entries(s).map((id) => { if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) || Object.hasOwn(RULES[s], id)) throw new Error(`${id}: use only small letters, digits and - in the folder name`); readCard(s, id); return [s, fileOf(s, id)] as const }))
+      for (const [s, f] of files) { const r = check(f, s); console.log(`ok  ${f.replaceAll("\\", "/").split("/").slice(-3).join("/")}  ${r.weights.toLocaleString("en")} weights, ${r.ms.toFixed(1)} ms a decision`) }
+    } else if (what === "play") {
+      const world = rest[2] ?? "Official"
+      if (!Object.hasOwn(WORLDS, world)) throw new Error(`There is no world called ${world}. Choose from: ${Object.keys(WORLDS).join(", ")}`)
+      const r = await run(seeds(SEEDS).map((seed) => ({ prey: rest[0], predator: rest[1], world, seed })))
+      console.log(`${rest[0]} v ${rest[1]}: ${mean(r.map((d) => d.result.catches)).toFixed(1)} catches a minute (${r.map((d) => d.result.catches).sort((a, b) => a - b).join(" ")})`)
+    } else if (what === "trace") {
+      // What really happened, step by step, to test the Python sky against
+      const out = Object.keys(WORLDS).map((world, k) => {
+        const a = new Arena(WORLDS[world].rules, k + 1), prey = RULES.prey.Boids.pilot, falcon = RULES.predator.Ambusher.pilot, steps = []
+        for (let i = 0; i < 150; i++) {
+          const p = [...Array.from(prey.act(a.preyObs, a.n))], q = [...Array.from(falcon.act(a.predatorObs, 1))]
+          q[2] = q[2] > 0 ? 99 : -99
+          const before = { pos: [...a.pos], vel: [...a.vel], falcon: { ...a.falcon }, preyObs: [...a.preyObs], predatorObs: [...a.predatorObs], prey: p, predator: q }, caught = a.step(p, q)
+          if (i % 3 === 0 || caught.length) steps.push({ ...before, caught, after: [...a.pos] })
+        }
+        return { world, steps }
+      })
+      process.stdout.write(JSON.stringify(out))
+    } else if (what === "judge") await judge()
+    else console.log("node flock.mjs check [FILE.onnx prey|predator]\nnode flock.mjs play PREY PREDATOR [WORLD]    names from the leaderboard, or .onnx files\nnode flock.mjs judge")
+  } catch (e) { console.error("Not ok: " + (e as Error).message); process.exit(1) }
+}
