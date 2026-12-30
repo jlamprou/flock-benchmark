@@ -1,10 +1,26 @@
 # Flock
 
+[![A flock of pale birds turns away from a red falcon in front of a low sun](docs/game.jpg)](https://jlamprou.github.io/play/)
+
 An open benchmark for multi-agent reinforcement learning. 240 birds share one sky with one falcon. Train the birds to escape, or the falcon to hunt, and see how your model does against everybody else's.
 
 **[Try it in your browser: Flock Lab](https://jlamprou.github.io/play/lab/)** · [Leaderboard](https://jlamprou.github.io/play/lab/#leaderboard) · [Play the game](https://jlamprou.github.io/play/)
 
 It is made by [Ioannis Lamprou](https://jlamprou.github.io/).
+
+![A match seen from above: a red falcon dives at groups of birds, which turn red when they react to it](docs/match.gif)
+
+*Selfish birds against Champion, two of the trained models. A bird is red while it reacts to the falcon and blue while it follows its neighbours.*
+
+## Look inside the models
+
+Flock Lab plays every match in your browser. Pick any animal to see what it will probably do next, and what it would do if it did not see the falcon or its neighbours.
+
+[![Flock Lab: a match on the left, and what one bird is about to do on the right](docs/lab.png)](https://jlamprou.github.io/play/lab/)
+
+Put two models side by side to see how each one takes the same attack, and what it learned.
+
+[![Two models side by side: their scores, and how twelve birds of each react to the same three attacks](docs/models.png)](https://jlamprou.github.io/play/lab/#models)
 
 ## Send in a model
 
@@ -73,6 +89,10 @@ Catches a minute, in 60-second matches from the same starting positions for ever
 - Every model plays the same fixed opponents: birds meet Chaser, Ambusher and Champion, falcons meet Straight, Boids, Trained and Solitary. So a new model never changes an old score.
 - The score is the average over 8 matches with each of them, in the Official world. ± is the standard error over the 8 starts.
 - Two more worlds show how a model copes with something new. They do not count towards the score: **Fog** (birds see half as far) and **No shelter** (a group gives no protection).
+
+[![The leaderboard of the birds](docs/leaderboard.png)](https://jlamprou.github.io/play/lab/#leaderboard)
+
+*The leaderboard on 30 December 2026. [See it live](https://jlamprou.github.io/play/lab/#leaderboard).*
 
 Limits: 4 MB, 1 million weights, 60 ms for one decision of all birds. Models are data: the judge has its own small ONNX reader and never runs submitted code. The reader limits how much memory and work a file can ask for.
 
