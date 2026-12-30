@@ -350,8 +350,8 @@ function readTensor(b) {
   new Reader(b).each((f, v2, bytes) => {
     if (f === 1) s.push(...packed(v2, bytes));
     else if (f === 2) type = v2;
-    else if (f === 4) values.push(...bytes.length === 4 && v2 ? [v2] : floats(bytes));
-    else if (f === 5 || f === 7) values.push(...packed(v2, bytes));
+    else if (f === 4) for (const x of bytes.length === 4 && v2 ? [v2] : floats(bytes)) values.push(x);
+    else if (f === 5 || f === 7) for (const x of packed(v2, bytes)) values.push(x);
     else if (f === 8) name = text.decode(bytes);
     else if (f === 9) raw = bytes;
     else if (f === 13 || f === 14) throw new Error("The weights must be inside the file, not in a second one");
@@ -484,6 +484,20 @@ function moved(a, order) {
   }
   return out;
 }
+function table(o, at, p, pa, q, qa, m, k, n) {
+  const four = k - k % 4;
+  for (let r = 0; r < m; r++) {
+    const to = at + r * n, w = pa + r * k;
+    for (let j = 0; j < four; j += 4) {
+      const w0 = p[w + j], w1 = p[w + j + 1], w2 = p[w + j + 2], w3 = p[w + j + 3], f0 = qa + j * n, f1 = f0 + n, f2 = f1 + n, f3 = f2 + n;
+      for (let c = 0; c < n; c++) o[to + c] += w0 * q[f0 + c] + w1 * q[f1 + c] + w2 * q[f2 + c] + w3 * q[f3 + c];
+    }
+    for (let j = four; j < k; j++) {
+      const w0 = p[w + j], f0 = qa + j * n;
+      for (let c = 0; c < n; c++) o[to + c] += w0 * q[f0 + c];
+    }
+  }
+}
 function times(a, b) {
   if (a.s.length > 2 && b.s.length === 2) {
     const k2 = a.s.at(-1), out2 = times({ s: [a.d.length / k2, k2], d: a.d }, b);
@@ -493,19 +507,7 @@ function times(a, b) {
   if (y.at(-2) !== k) throw new Error(`Shapes do not fit together: [${a.s}] times [${b.s}]`);
   const rest = shared(x.slice(0, -2), y.slice(0, -2)), out = make([...rest, m, n]), o = out.d, p = a.d, q = b.d;
   walk(rest, [x.slice(0, -2), y.slice(0, -2)], (i, [u, v]) => {
-    const au = u * m * k, bv = v * k * n, at = i * m * n;
-    for (let r = 0; r < m; r++) {
-      const to = at + r * n, w = au + r * k;
-      let j = 0;
-      for (; j + 3 < k; j += 4) {
-        const w0 = p[w + j], w1 = p[w + j + 1], w2 = p[w + j + 2], w3 = p[w + j + 3], f0 = bv + j * n, f1 = f0 + n, f2 = f1 + n, f3 = f2 + n;
-        for (let c = 0; c < n; c++) o[to + c] += w0 * q[f0 + c] + w1 * q[f1 + c] + w2 * q[f2 + c] + w3 * q[f3 + c];
-      }
-      for (; j < k; j++) {
-        const w0 = p[w + j], f0 = bv + j * n;
-        for (let c = 0; c < n; c++) o[to + c] += w0 * q[f0 + c];
-      }
-    }
+    table(o, i * m * n, p, u * m * k, q, v * k * n, m, k, n);
   });
   if (a.s.length === 1) out.s.splice(-2, 1);
   if (b.s.length === 1) out.s.pop();
@@ -525,6 +527,18 @@ function reduce(a, axes, keep, start, f, end = (x, _n) => x) {
   const n = a.d.length / out.d.length;
   for (let i = 0; i < out.d.length; i++) out.d[i] = end(out.d[i], n);
   return keep ? out : { s: a.s.filter((_, k) => !all.includes(k)), d: out.d };
+}
+function total(a, axes, keep) {
+  const n = a.s.length, k = axes?.length === 1 ? axisOf(axes[0], n) : -1;
+  if (k < 0 || !a.d.length) return reduce(a, axes, keep, 0, (x, y) => x + y);
+  const long = a.s[k], after = size(a.s.slice(k + 1)), before = size(a.s.slice(0, k)), out = make(keep ? a.s.map((v, i) => i === k ? 1 : v) : a.s.filter((_, i) => i !== k)), d = a.d, o = out.d;
+  if (after === 1) for (let i = 0; i < before; i++) {
+    let sum = 0;
+    for (let j = i * long; j < (i + 1) * long; j++) sum += d[j];
+    o[i] = sum;
+  }
+  else for (let i = 0; i < before; i++) for (let j = 0; j < long; j++) for (let c = 0, to = i * after, from = (i * long + j) * after; c < after; c++) o[to + c] += d[from + c];
+  return out;
 }
 function softmax(a, axis, log) {
   const k = axisOf(axis, a.s.length), n = a.s[k], st = steps(a.s)[k], out = make(a.s);
@@ -618,7 +632,7 @@ var OPS = {
     let out = times(a.transA?.i ? moved(x, [1, 0]) : x, y);
     const alpha = a.alpha?.f ?? 1, beta = a.beta?.f ?? 1;
     if (alpha !== 1) out = each(out, (v) => v * alpha);
-    return c ? pair(out, beta === 1 ? c : each(c, (v) => v * beta), (u, v) => u + v) : out;
+    return c ? pair(out, beta === 1 ? c : each(c, (v) => v * beta), null, addRow) : out;
   },
   Softmax: ([x], a) => softmax(x, a.axis?.i ?? -1, false),
   LogSoftmax: ([x], a) => softmax(x, a.axis?.i ?? -1, true),
@@ -632,7 +646,7 @@ var OPS = {
     }
     return out;
   },
-  ReduceSum: over(0, (x, y) => x + y),
+  ReduceSum: ([x, axes], a) => total(x, list(axes, a.axes), a.keepdims?.i !== 0),
   ReduceMean: over(0, (x, y) => x + y, (x, n) => x / n),
   ReduceMax: over(-Infinity, Math.max),
   ReduceMin: over(Infinity, Math.min),
