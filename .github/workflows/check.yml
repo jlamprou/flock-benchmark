@@ -32,5 +32,5 @@ jobs:
       - name: Preview of the score
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          node flock.mjs judge | tee -a "$GITHUB_STEP_SUMMARY"
+          node flock.mjs judge preview | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"

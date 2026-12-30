@@ -25,7 +25,7 @@ It is made by [Ioannis Lamprou](https://jlamprou.github.io/).
 
 `github`, `about` and `link` are optional. **There is no place on the leaderboard without the method.** You can put your training code in the same folder, or link to it: up to 20 text files (`.md .py .json .txt .toml .yml`), 300 kB together, no other folders inside.
 
-A check runs on the pull request. A person reads the method and looks at the changed files before it is merged; then the judge scores the model and the leaderboard updates.
+A check runs on the pull request and shows a preview of the score. It uses other starting positions than the judge, as do Flock Lab and `node flock.mjs play`, so the real score will be a little different. A person reads the method and looks at the changed files before it is merged; then the judge scores the model and the leaderboard updates.
 
 ## What a model sees and does
 
@@ -68,7 +68,7 @@ You may train in any world you like; only this one counts. If it ever changes, t
 
 ## The score
 
-Catches a minute, in 60-second matches from the same starting positions for everyone. Birds want few, falcons want many.
+Catches a minute, in 60-second matches from the same starting positions for everyone. The judge keeps those positions secret, so that nobody can train for exactly these matches. Birds want few, falcons want many.
 
 - Every model plays the same fixed opponents: birds meet Chaser, Ambusher and Champion, falcons meet Straight, Boids, Trained and Solitary. So a new model never changes an old score.
 - The score is the average over 8 matches with each of them, in the Official world. ± is the standard error over the 8 starts.

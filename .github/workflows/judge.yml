@@ -10,6 +10,7 @@ permissions:
 concurrency: judge
 jobs:
   judge:
+    if: github.repository == 'jlamprou/flock-benchmark' # not in copies of this repo
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -19,6 +20,7 @@ jobs:
         with: { node-version: 22 }
       - run: node flock.mjs check
       - run: node flock.mjs judge
+        env: { FLOCK_STARTS: "${{ secrets.FLOCK_STARTS }}" } # the secret starting positions
       # Only this last step can write, and it no longer reads anybody's model
       - name: Save the leaderboard
         env: { TOKEN: "${{ github.token }}" }

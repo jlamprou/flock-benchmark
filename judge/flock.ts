@@ -1,5 +1,5 @@
 // The judge. check: is this model allowed? play: one pairing. judge: score every model and write the leaderboard.
-import { createHash } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 import { availableParallelism } from "node:os"
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -97,11 +97,19 @@ function run(jobs: Job[], seconds = SECONDS) {
   })
 }
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length, round = (v: number, by = 10) => Math.round(v * by) / by
-const seeds = (n: number) => Array.from({ length: n }, (_, i) => 1000 + i)
+// Where a match starts follows from its seed. Everybody may know the seeds for practice. Those of the real judge come from
+// a key that only it has, so that nobody can train a model for exactly these matches. They are the same for every model
+const KEY = process.env.FLOCK_STARTS ?? ""
+const practice = (n: number) => Array.from({ length: n }, (_, i) => 1000 + i)
+const secret = (n: number) => Array.from({ length: n }, (_, i) => createHmac("sha256", KEY).update(`start ${i}`).digest().readUInt32BE() >>> 1)
+// Tells which key was used without telling the key: with a new one, everybody is scored again
+const mark = () => createHmac("sha256", KEY).update("which key").digest("hex").slice(0, 12)
 
-async function judge() {
+async function judge(preview: boolean) {
+  if (!preview && KEY.length < 32) throw new Error("The real judge needs its key, FLOCK_STARTS. For the same with the practice starts: node flock.mjs judge preview")
+  const seeds = preview ? practice : secret, starts = preview ? undefined : mark()
   const path = join(root, "results", "leaderboard.json"), old = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined
-  const known = (side: Side, id: string, hash: string): Entry | undefined => (old?.version === VERSION && old.seeds === SEEDS ? old[side].find((e: Entry) => e.id === id && e.hash === hash) : undefined)
+  const known = (side: Side, id: string, hash: string): Entry | undefined => (old?.version === VERSION && old.seeds === SEEDS && (preview || old.starts === starts) ? old[side].find((e: Entry) => e.id === id && e.hash === hash) : undefined)
   const all = Object.fromEntries(SIDES.map((side) => [side, [
     ...Object.entries(RULES[side]).map(([id, r]) => ({ id, hash: "rule", rule: true, weights: 0, name: id, author: "Built in", method: "Hand-written rule", about: r.about })),
     ...entries(side).map((id) => { const card = readCard(side, id), file = readFileSync(fileOf(side, id)); return { id, hash: createHash("sha256").update(file).digest("hex").slice(0, 16), weights: new Model(file).numbers, ...card } }),
@@ -127,8 +135,9 @@ async function judge() {
     const worst = Object.entries(against).sort((a, b) => (side === "prey" ? b[1] - a[1] : a[1] - b[1]))[0][0]
     return { ...m, score: round(score), error: round(Math.sqrt(per.reduce((a, v) => a + (v - score) ** 2, 0) / (SEEDS - 1) / SEEDS)), worst, against, worlds: Object.fromEntries(Object.keys(WORLDS).map((w) => [w, round(mean(at(w).map((r) => r.catches)))])), habits, everyone }
   }).sort((a, b) => (side === "prey" ? a.score - b.score : b.score - a.score))
-  mkdirSync(join(root, "results"), { recursive: true })
-  writeFileSync(path, JSON.stringify({ version: VERSION, seeds: SEEDS, seconds: SECONDS, panel: PANEL, ...all }, null, 1) + "\n")
+  if (!preview) mkdirSync(join(root, "results"), { recursive: true })
+  if (!preview) writeFileSync(path, JSON.stringify({ version: VERSION, starts, seeds: SEEDS, seconds: SECONDS, panel: PANEL, ...all }, null, 1) + "\n")
+  if (preview) console.log("A preview, from the practice starts. The real score comes from other starts, so it will be a little different\n")
   console.log(`${jobs.size} matches in ${((Date.now() - t) / 1000).toFixed(0)} s`)
   for (const side of SIDES) { console.log(`\n${side} (catches a minute, ${side === "prey" ? "fewer" : "more"} is better)`); for (const e of all[side]) console.log(`  ${e.name.padEnd(12)} ${e.score.toFixed(1).padStart(6)} ± ${e.error.toFixed(1)}   ${Object.entries(e.worlds).map(([w, v]) => `${w} ${v}`).join("  ")}`) }
 }
@@ -142,7 +151,7 @@ if (isMainThread) {
     } else if (what === "play") {
       const world = rest[2] ?? "Official"
       if (!Object.hasOwn(WORLDS, world)) throw new Error(`There is no world called ${world}. Choose from: ${Object.keys(WORLDS).join(", ")}`)
-      const r = await run(seeds(SEEDS).map((seed) => ({ prey: rest[0], predator: rest[1], world, seed })))
+      const r = await run(practice(SEEDS).map((seed) => ({ prey: rest[0], predator: rest[1], world, seed })))
       console.log(`${rest[0]} v ${rest[1]}: ${mean(r.map((d) => d.result.catches)).toFixed(1)} catches a minute (${r.map((d) => d.result.catches).sort((a, b) => a - b).join(" ")})`)
     } else if (what === "trace") {
       // What really happened, step by step, to test the Python sky against
@@ -157,7 +166,7 @@ if (isMainThread) {
         return { world, steps }
       })
       process.stdout.write(JSON.stringify(out))
-    } else if (what === "judge") await judge()
-    else console.log("node flock.mjs check [FILE.onnx prey|predator]\nnode flock.mjs play PREY PREDATOR [WORLD]    names from the leaderboard, or .onnx files\nnode flock.mjs judge")
+    } else if (what === "judge") await judge(rest[0] === "preview")
+    else console.log("node flock.mjs check [FILE.onnx prey|predator]\nnode flock.mjs play PREY PREDATOR [WORLD]    names from the leaderboard, or .onnx files\nnode flock.mjs judge preview    every new model against everybody")
   } catch (e) { console.error("Not ok: " + (e as Error).message); process.exit(1) }
 }
