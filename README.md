@@ -26,11 +26,11 @@ Put two models side by side to see how each one takes the same attack, and what 
 
 [![A falcon learns in the browser: a match on the left, and on the right its progress and where it would stand on the leaderboard](docs/train.gif)](https://jlamprou.github.io/play/lab/#train)
 
-*A falcon in its first three minutes, filmed at five moments. It begins by catching nothing, and ends with 62 birds a minute: second place.*
+*A falcon in its first three minutes, filmed at five moments. It begins by catching almost nothing, and ends with about 59 birds a minute: second place.*
 
 **Your own code, still in your browser:** the buttons write a `train.py`, and that is what runs. Turn to [Code](https://jlamprou.github.io/play/lab/#yours) to see it. Change the recipe, the network or the whole method, press Run, and watch it fly while it learns. It runs on up to six cores of your processor or on your graphics card, with a small version of PyTorch that has its names, for as long as you like. At the end you download the finished folder.
 
-[![The editor in Flock Lab: the network of a falcon in Python, next to the buttons that run it](docs/code.png)](https://jlamprou.github.io/play/lab/#yours)
+[![The editor in Flock Lab: the recipe of a falcon in Python, and next to it live charts of its training](docs/code.png)](https://jlamprou.github.io/play/lab/#yours)
 
 **On your own computer:** any method, any network, any framework that can write ONNX. The template needs only PyTorch:
 
