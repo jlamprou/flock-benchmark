@@ -24,7 +24,13 @@ Put two models side by side to see how each one takes the same attack, and what 
 
 **In your browser:** [Flock Lab](https://jlamprou.github.io/play/lab/#train) trains a small network on your own computer in a few minutes. Nothing to install. You choose the rewards, the worlds, and any mix of opponents. Your birds and your falcon can also learn against each other. While it learns, you watch it hunt and look inside its head.
 
+[![A falcon learns in the browser: a match on the left, and on the right its progress and where it would stand on the leaderboard](docs/train.gif)](https://jlamprou.github.io/play/lab/#train)
+
+*A falcon in its first three minutes, filmed at five moments. It begins by catching nothing, and ends with 62 birds a minute: second place.*
+
 **Your own code, still in your browser:** Flock Lab has [an editor with the template](https://jlamprou.github.io/play/lab/#yours). Change the network or the whole method, press Run, and watch it fly while it learns. It runs on your processor or your graphics card, with a small version of PyTorch that has its names, for as long as you like. "Open as code" turns what you put together with the buttons into a `train.py`. At the end you download the finished folder.
+
+[![The editor in Flock Lab: the network of a falcon in Python, next to the buttons that run it](docs/code.png)](https://jlamprou.github.io/play/lab/#yours)
 
 **On your own computer:** any method, any network, any framework that can write ONNX. The template needs only PyTorch:
 
@@ -168,9 +174,17 @@ Catches a minute, in 60-second matches from the same starting positions for ever
 - **The fixed score** only counts the two built-in rules, so it never changes. Use that one in a paper, with the version of the benchmark.
 - Two more worlds show how a model copes with something new, against the two built-in rules. They do not count towards the score: **Fog** (birds see half as far) and **No shelter** (a group gives no protection).
 
-[![The leaderboard of the birds](docs/leaderboard.png)](https://jlamprou.github.io/play/lab/#leaderboard)
+### Reading the leaderboard
 
-*The leaderboard on 30 December 2026. [See it live](https://jlamprou.github.io/play/lab/#leaderboard).*
+[![The leaderboard of the birds: a chart of score against network size, and a table with the score in every world](docs/leaderboard.png)](https://jlamprou.github.io/play/lab/#leaderboard)
+
+*The leaderboard on 31 December 2026. [See it live](https://jlamprou.github.io/play/lab/#leaderboard).*
+
+- The chart shows how good a model is for the size of its network, or for the day it came in. The line is the best so far.
+- Search for a model, a person or a method, or keep only learned models, heuristics, small networks, or the best one of each person.
+- Open a model to see how it does against each opponent, how it flies, and its method and code. From there you can watch it, or compare it with the best.
+- "Each opponent" shows who does well against whom. Pick a number to watch that match.
+- The address keeps what you are looking at, so you can share it, and "Download" saves the list as a CSV file. Everything is also in [`results/`](results): the scores in `leaderboard.json`, every single match in `matches.json`.
 
 Limits: 4 MB, 1 million weights, 60 ms for one decision of all birds. Models are data: the judge has its own small ONNX reader and never runs submitted code. The reader limits how much memory and work a file can ask for.
 
