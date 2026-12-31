@@ -18,15 +18,25 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
-      - name: A model only adds its own folder
+      - name: A model only changes its author's folder
+        env: { WHO: "${{ github.event.pull_request.user.login }}", OWNER: "${{ github.repository_owner }}" }
         run: |
+          github() { node -p 'String(JSON.parse(require("fs").readFileSync(0, "utf8")).github ?? "").toLowerCase()'; }
           # HEAD is the submission merged into the newest main, so its first parent is that main
           files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
           echo "$files"
+          if [ "$WHO" != "$OWNER" ] && grep -q '^results/' <<< "$files"; then echo "::error::Only the judge writes results/"; exit 1; fi
           if grep -qE '^models/(prey|predator)/' <<< "$files"; then
             folders=$(cut -d/ -f1-3 <<< "$files" | sort -u)
             if [ "$(wc -l <<< "$folders")" -ne 1 ]; then echo "::error::A submission may only change one folder, models/prey/NAME or models/predator/NAME"; exit 1; fi
-            if git cat-file -e "HEAD^1:$folders" 2>/dev/null; then echo "::warning::$folders is already on the leaderboard. Only its author should change it"; fi
+            if [ "$WHO" != "$OWNER" ]; then
+              if git cat-file -e "HEAD^1:$folders/card.json" 2>/dev/null; then
+                if [ "$(git show "HEAD^1:$folders/card.json" | github)" != "${WHO,,}" ]; then echo "::error::$folders is somebody else's model. Please choose another name for yours"; exit 1; fi
+                last=$(git log -1 --format=%ct HEAD^1 -- "$folders")
+                if [ -e "$folders" ] && [ $(($(date +%s) - last)) -lt 604800 ]; then echo "::error::One new version a week. This model can change again on $(date -u -d "@$((last + 604800))" '+%-d %B')"; exit 1; fi
+              fi
+              if [ -e "$folders/card.json" ] && [ "$(github < "$folders/card.json")" != "${WHO,,}" ]; then echo "::error::\"github\" in card.json must be the account that sends the model in"; exit 1; fi
+            fi
           fi
       - run: node flock.mjs check
       - name: Preview of the score

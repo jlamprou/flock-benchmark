@@ -20,26 +20,96 @@ Put two models side by side to see how each one takes the same attack, and what 
 
 [![Two models side by side: their scores, and how twelve birds of each react to the same three attacks](docs/models.png)](https://jlamprou.github.io/play/lab/#models)
 
+## Train a model
+
+**In your browser:** [Flock Lab](https://jlamprou.github.io/play/lab/#train) trains a small network on your own computer in a few minutes. Nothing to install. You choose the rewards, the worlds, and any mix of opponents. Your birds and your falcon can also learn against each other. While it learns, you watch it hunt and look inside its head.
+
+**Your own code, still in your browser:** Flock Lab has [an editor with the template](https://jlamprou.github.io/play/lab/#yours). Change the network or the whole method, press Run, and watch it fly while it learns. It runs on your processor or your graphics card, with a small version of PyTorch that has its names, for as long as you like. "Open as code" turns what you put together with the buttons into a `train.py`. At the end you download the finished folder.
+
+**On your own computer:** any method, any network, any framework that can write ONNX. The template needs only PyTorch:
+
+```
+git clone https://github.com/jlamprou/flock-benchmark
+cd flock-benchmark
+cp -r template/predator models/predator/my-falcon      # or template/prey models/prey/my-birds
+python models/predator/my-falcon/train.py --minutes 10
+node flock.mjs play solitary models/predator/my-falcon/model.onnx
+```
+
+- `model.py` is the network. Change it as you like.
+- `train.py` is the method. It comes with a plain PPO that learns in minutes on a normal computer. Replace it with anything. `--minutes inf` goes on until you stop it.
+- `python/flock.py` is the sky in PyTorch. It plays many games at once, on a processor or a graphics card.
+- `flock.export(net, "model.onnx", "predator")` writes the file. If that fails on your version of PyTorch, install the `onnx` package.
+- **No learning at all?** `template/predator-heuristic` and `template/prey-heuristic` are for rules that you write yourself. `model.py` is the rule, and `train.py` plays it and writes `model.onnx`.
+
+### The recipe
+
+`recipe()` at the top of `train.py` is asked before every round what to practise next. It is plain Python, so it can do anything: begin with easy opponents, follow the results, change the rewards halfway, raise a rival.
+
+```python
+def recipe(t, minute, rates):            # t goes from 0 to 1. rates: birds caught a minute against each opponent
+    return dict(
+        against={"Boids": 1, "solitary": 2, "rival": 1},   # shares of the games
+        world="Fog" if t < 0.3 else "Official",
+        reward=dict(catch=1, near=0.1 * (1 - t)),
+        learning_rate=1e-3 * (1 - 0.8 * t),
+    )
+```
+
+- An opponent is anybody on the leaderboard, a built-in rule, an `.onnx` file, or a function of your own. `official("prey")` are the ones that the leaderboard uses now. `"rival"` is a network for the other side that learns at the same time, and `"rival, earlier"` is how it was before.
+- `template/recipes` has some to begin with: easy first and then harder, more games against the hardest, an arms race, changing worlds, help that fades.
+- `python/practice.py` has the parts, if you write a method of your own: `Opponents` shares the games between several opponents, and `adapt` gives more games to whoever is hardest.
+
+### A world of your own
+
+Put a `world.py` next to `train.py`, and it practises there. It can change the numbers of the world, or replace any part of [`python/physics.py`](python/physics.py): how birds and falcons move, what happens at the edges, what counts as a catch. `template/worlds` has some to begin with: the official physics line by line, wind, trees, day and night, a sky without edges, a sky that shrinks, birds that get tired. `python world.py` shows it without training anybody. The leaderboard always plays in the official world.
+
+### Watch it learn
+
+Open [Train your own](https://jlamprou.github.io/play/lab/#yours) and press Connect. Nothing leaves your computer.
+
+```python
+import live
+live.show(net, "predator", {"Boids": 120, "solitary": 38})   # the model, and a line for each opponent
+live.log(loss=0.31, entropy=1.2)                             # any numbers, each with its own small chart
+live.note("Now against Champion")                            # marks this moment on the chart
+live.sky(sky)                                                # after every step: films the practice, in whatever world
+```
+
 ## Send in a model
 
-1. Train it with any method you like. `python/flock.py` is the sky in PyTorch and runs many games at once. `python/train.py` is a small example that trains birds, and `python/train_falcon.py` one that trains a falcon. They need only PyTorch. Ten minutes without a graphics card give a falcon that scores about 110. It hardly catches Solitary birds, about 10 a minute where the hand-written Ambusher gets 70, so there is a lot left to win.
-2. Export it as ONNX: `flock.export(net, "my-birds.onnx", "prey")`. If that fails on your version of PyTorch, install the `onnx` package.
-3. Try it: drop the file into [Flock Lab](https://jlamprou.github.io/play/lab/), or run `node flock.mjs check my-birds.onnx prey` and `node flock.mjs play my-birds.onnx champion`. That needs Node 20 or newer, and nothing else.
-4. Open a pull request that adds one folder, `models/prey/my-birds/` or `models/predator/my-falcon/`, with three files:
+Open a pull request that adds one folder, `models/prey/my-birds/` or `models/predator/my-falcon/`:
 
 | File | What it is |
 |---|---|
-| `model.onnx` | your trained checkpoint |
-| `method.md` | your method: how it learns, how it was trained, and where the code is. Copy `models/TEMPLATE.md` |
+| `model.onnx` | your trained checkpoint. This is what the judge scores |
+| `model.py` | your network |
+| `train.py` | your method. `python train.py` makes `model.onnx` from nothing. For a heuristic it only writes the file |
+| `method.md` | how it learns, how it was trained, and how to repeat it |
 | `card.json` | what the leaderboard shows |
 
 ```json
-{ "name": "My birds", "author": "Your name", "github": "you", "method": "PPO, attention network", "about": "One sentence", "link": "https://your.paper" }
+{ "name": "My birds", "author": "Your name", "github": "you", "kind": "learned", "method": "PPO, attention network", "about": "One sentence", "link": "https://your.paper" }
 ```
 
-`github`, `about` and `link` are optional. **There is no place on the leaderboard without the method.** You can put your training code in the same folder, or link to it: up to 20 text files (`.md .py .json .txt .toml .yml`), 300 kB together, no other folders inside.
+`kind` is `learned` or `heuristic`, and `github` is the account that sends it in. `about` and `link` are optional. More files are fine: up to 20 text files (`.md .py .json .txt .toml .yml`), 300 kB together, no folders inside.
 
-A check runs on the pull request and shows a preview of the score. It uses other starting positions than the judge, as do Flock Lab and `node flock.mjs play`, so the real score will be a little different. A person reads the method and looks at the changed files before it is merged; then the judge scores the model and the leaderboard updates.
+**Is your code larger, or not in Python?** Leave out `model.py` and `train.py`, and link to a public repository in `card.json`, at one commit, so that it cannot change afterwards: `"code": "https://github.com/you/project/tree/<commit>"`.
+
+**There is no place on the leaderboard without the method and the code.** Nobody has to get exactly your numbers, but everybody should be able to see how you got them, and try it. The judge itself never runs your code, only the network in `model.onnx`.
+
+Check your folder with `node flock.mjs check`. That needs Node 20 or newer, and nothing else. The same check runs on the pull request and shows a preview of the score. It uses other starting positions than the judge, as do Flock Lab and `node flock.mjs play`, so the real score will be a little different. A person reads the method and the code before it is merged; then the judge scores the model and the leaderboard updates.
+
+## The rules
+
+1. **Learned or heuristic.** Both are welcome, and the leaderboard marks which is which. If the behaviour was written by hand, or the network only imitates something that was, it is a heuristic. If it started like that and then got better by its own training, it is learned: say so in `method.md`.
+2. **Building on others is fine.** You may start from somebody else's model if you say whose it is and what you changed. A model that decides exactly like another one has no place.
+3. **Three models for each person and side**, and one new version of each a week.
+4. **Places are shared** when two scores are closer than the error of both together.
+5. **Others must be able to repeat it.** Anybody can [report a result](https://github.com/jlamprou/flock-benchmark/discussions) that they cannot repeat. You have 14 days to answer; after that it is marked or taken down.
+6. **Your entry is yours.** Only you can change or withdraw it, with a pull request.
+7. **Play to win.** You know your opponents and may train against them. A model that loses on purpose to help another one is taken down.
+8. **I take part too.** I run this leaderboard, so my own models are marked. The rules that come with the benchmark are shown for comparison and have no place.
 
 ## What a model sees and does
 
@@ -84,9 +154,19 @@ You may train in any world you like; only this one counts. If it ever changes, t
 
 Catches a minute, in 60-second matches from the same starting positions for everyone. The judge keeps those positions secret, so that nobody can train for exactly these matches. Birds want few, falcons want many.
 
-- Every model plays the same fixed opponents: birds meet Chaser, Ambusher and Champion, falcons meet Straight, Boids, Trained and Solitary. So a new model never changes an old score.
-- The score is the average over 8 matches with each of them, in the Official world. ± is the standard error over the 8 starts.
-- Two more worlds show how a model copes with something new. They do not count towards the score: **Fog** (birds see half as far) and **No shelter** (a group gives no protection).
+- Everybody on one side meets the same opponents:
+
+  | | Birds meet | Falcons meet |
+  |---|---|---|
+  | Built in, always the same | Chaser, Ambusher | Runaway, Boids |
+  | The best learned model on the leaderboard | whoever leads the falcons | whoever leads the birds |
+  | The best heuristic that somebody sent in | whoever leads, once there is one | whoever leads, once there is one |
+
+- Why these: the leaders keep the benchmark hard, as it gets better with every good model. The two built-in rules make sure that nobody climbs by only beating today's leaders.
+- The score is the average over 8 matches with each opponent, in the Official world. ± is the standard error over the 8 starts.
+- **When a leader changes, the scores of the other side change with it.** Everybody has already met everybody, from the same starts, so the new scores are exact and comparable.
+- **The fixed score** only counts the two built-in rules, so it never changes. Use that one in a paper, with the version of the benchmark.
+- Two more worlds show how a model copes with something new, against the two built-in rules. They do not count towards the score: **Fog** (birds see half as far) and **No shelter** (a group gives no protection).
 
 [![The leaderboard of the birds](docs/leaderboard.png)](https://jlamprou.github.io/play/lab/#leaderboard)
 
@@ -112,7 +192,7 @@ Is something missing? [Tell us](https://github.com/jlamprou/flock-benchmark/disc
 
 `baselines/` has the code that trained the first models.
 
-`engine/` is the sky, the ONNX reader and the simple rules. The same files run in the browser and in the judge. After a change, build the judge with `npx esbuild judge/flock.ts --bundle --platform=node --format=esm --target=es2022 --outfile=flock.mjs`, and check that Python still agrees: `node flock.mjs trace > trace.json && python python/test_flock.py trace.json`.
+`engine/` is the sky, the ONNX reader and the simple rules. The same files run in the browser and in the judge. After a change, build the judge with `npx esbuild judge/flock.ts --bundle --platform=node --format=esm --target=es2022 --outfile=flock.mjs`, and check that Python still agrees: `node flock.mjs trace > trace.json && python python/test_flock.py trace.json && python python/test_opponents.py trace.json`.
 
 ## License
 

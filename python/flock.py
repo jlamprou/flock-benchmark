@@ -7,42 +7,48 @@
 The judge runs engine/engine.ts. test_flock.py checks that both agree.
 """
 import math
+
 import torch
 
-OFFICIAL = dict(birds=240, width=2.4, height=1.5, sight=0.5, alarm=1.0, preySpeed=0.78, agility=7.0, predatorSpeed=1.12,
-               diveSpeed=1.9, diveWait=1.8, reach=0.065, shelter=0.35)
-WORLDS = {"Official": OFFICIAL, "Fog": {**OFFICIAL, "sight": 0.25, "alarm": 0.5}, "No shelter": {**OFFICIAL, "shelter": 0.0}}
-DT, SUBSTEPS, NEAR, WATCHED, WAYS = 1 / 60, 3, 6, 24, 16
-PREY_OBS, PREDATOR_OBS = 10 + 4 * NEAR, 8 + 2 * WAYS + 12 * WATCHED
-PACE, SLOWEST, THRUST, WALL, CLOSE, PULL, DIVE_PULL, DIVE_TIME = 0.4, 0.28, 2.0, 0.35, 0.13, 5.5, 14.0, 0.28
+from physics import CLOSE, DIVE_TIME, NEAR, OFFICIAL, PACE, PREDATOR_OBS, PREY_OBS, WALL, WATCHED, WAYS, WORLDS, Physics
+from physics import DT, SUBSTEPS  # noqa: F401
 
 
-class Flock:
-    def __init__(self, games=16, rules=OFFICIAL, device="cpu", seed=None):
-        self.r, self.games, self.birds, self.device = {**OFFICIAL, **rules}, games, round(rules.get("birds", 240)), torch.device(device)
+class Flock(Physics):
+    def __init__(self, games=16, rules=None, device="cpu", seed=None):
+        self.r = {**OFFICIAL, **self.numbers, **(rules or {})}
+        self.games, self.birds, self.device = games, round(self.r["birds"]), torch.device(device)
         self.dice = torch.Generator(self.device)
         self.dice.seed() if seed is None else self.dice.manual_seed(seed)
         self.reset()
 
-    def _rand(self, *shape): return torch.rand(*shape, generator=self.dice, device=self.device)
-
     def reset(self):
         """Birds start in loose groups of twenty."""
-        r, G, N = self.r, self.games, self.birds
+        r, G, N, self.time = self.r, self.games, self.birds, 0.0
         size, group = torch.tensor([r["width"], r["height"]], device=self.device), torch.arange(N, device=self.device) // 20
+        self.pos = size
         middle, way = (self._rand(G, N // 20 + 1, 2) * 1.8 - 0.9) * size, self._rand(G, N // 20 + 1) * math.tau
         a = way[:, group] + self._rand(G, N) * 0.8 - 0.4
         self.size, zero = size, lambda *s: torch.zeros(*s, device=self.device)
-        self.pos = self._clip(middle[:, group] + self._loose(G, N))
+        self.pos = self.inside(middle[:, group] + self._loose(G, N))
         self.vel = torch.stack([a.cos(), a.sin()], -1) * PACE
         self.fpos, self.fvel, self.dive, self.wait = (self._rand(G, 2) * 2 - 1) * size, zero(G, 2), zero(G), zero(G)
+        self.caught = zero(G, N).bool()
         self._look()
         return self.observe()
 
-    def _loose(self, *s): return (self._rand(*s, 2) + self._rand(*s, 2) - 1) * 0.5
-    def _clip(self, p): return torch.maximum(torch.minimum(p, self.size), -self.size)
+    def change(self, world="Official"):
+        """Another world from now on, in the middle of the games: its name, or numbers of your own, such as dict(sight=0.3).
+        The number of birds stays, and so does the size of the sky, unless you name it: dict(width=1.5, height=1)."""
+        stays = [k for k in ("birds", "width", "height") if k == "birds" or isinstance(world, str) or k not in world]
+        world = {**WORLDS[world], **self.numbers} if isinstance(world, str) else {**OFFICIAL, **self.numbers, **world}
+        rules = {**self.r, **{k: v for k, v in world.items() if k not in stays}}
+        if rules != self.r:
+            self.r, self.size = rules, self.size.new_tensor([rules["width"], rules["height"]])
+            self._look()
 
     def _look(self):
+        """Who is near whom."""
         d = torch.cdist(self.pos, self.pos, compute_mode="donot_use_mm_for_euclid_dist")
         d.diagonal(dim1=1, dim2=2).fill_(1e9)
         k = min(NEAR, self.birds - 1)
@@ -85,26 +91,13 @@ class Flock:
     @torch.no_grad()
     def step(self, prey, predator):
         """A twentieth of a second. prey: turn and thrust from -1 to 1. predator: where to fly from -1 to 1, and how likely it dives, before the sigmoid."""
-        r, (turn, thrust) = self.r, prey.clamp(-1, 1).split(1, -1)
-        start = (self._rand(self.games) < predator[:, 2].sigmoid()) & (self.wait <= 0)
-        self.dive, self.wait = torch.where(start, DIVE_TIME, self.dive), torch.where(start, r["diveWait"], self.wait)
-        caught = torch.zeros(self.games, self.birds, dtype=torch.bool, device=self.device)
-        for _ in range(SUBSTEPS):
-            fast = (self.dive > 0)[:, None]; top, pull = torch.where(fast, r["diveSpeed"], r["predatorSpeed"]), torch.where(fast, DIVE_PULL, PULL)
-            want = predator[:, :2].clamp(-1, 1) * 2.1; want = want * (top / want.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) - self.fvel
-            self.fvel = self.fvel + want * (pull * DT / want.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1)
-            self.fpos = self._clip(self.fpos + self.fvel * DT); self.dive, self.wait = self.dive - DT, self.wait - DT
-            speed = self.vel.norm(dim=-1, keepdim=True).clamp_min(1e-6); d = self.vel / speed; side = torch.stack([-d[..., 1], d[..., 0]], -1)
-            v = self.vel + (d * thrust * THRUST + side * turn * r["agility"] * speed) * DT; speed = v.norm(dim=-1, keepdim=True).clamp_min(1e-6)
-            v = v * (speed.clamp(min(SLOWEST, r["preySpeed"]), r["preySpeed"]) / speed); p = self.pos + v * DT
-            self.vel = torch.where(p.abs() > self.size, -p.sign() * v.abs() * 0.6, v); self.pos = self._clip(p)
-            caught |= (self.pos - self.fpos[:, None]).norm(dim=-1) < r["reach"] / (1 + r["shelter"] * self.crowd)
-        # New birds arrive from the side that is further from the falcon
-        side = torch.where(self.fpos[:, :1] > 0, -1.0, 1.0).expand(-1, self.birds)
-        new = self._clip(torch.stack([side * self.size[0] * 0.98, (self._rand(self.games, self.birds) * 1.6 - 0.8) * self.size[1]], -1) + self._loose(self.games, self.birds))
-        self.pos, self.vel = torch.where(caught[..., None], new, self.pos), torch.where(caught[..., None], torch.stack([-side, torch.zeros_like(side)], -1) * PACE, self.vel)
+        self.caught = self._move(prey, predator)
         self._look()
-        return caught
+        return self.caught
+
+    def frame(self, game=0):
+        """One game as plain numbers, to draw it: place and speed of every bird, the falcon (the same, its dive and its wait), the size of the sky, and who was just caught."""
+        return torch.cat([torch.cat([self.pos[game], self.vel[game]], 1).flatten(), self.fpos[game], self.fvel[game], self.dive[game:game + 1], self.wait[game:game + 1], self.size, self.caught[game].float()]).cpu().numpy()
 
 
 def export(net, path, side):
