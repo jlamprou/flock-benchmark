@@ -22,13 +22,13 @@ Put two models side by side to see how each one takes the same attack, and what 
 
 ## Train a model
 
-**In your browser:** [Flock Lab](https://jlamprou.github.io/play/lab/#train) trains a small network on your own computer in a few minutes. Nothing to install. You choose the rewards, the worlds, and any mix of opponents. Your birds and your falcon can also learn against each other. While it learns, you watch it hunt and look inside its head.
+**In your browser:** [Flock Lab](https://jlamprou.github.io/play/lab/#train) trains a small network on your own computer in a few minutes. Nothing to install. You choose the rewards, the worlds, and any mix of opponents. Your birds and your falcon can also learn against each other. While it learns, you watch it hunt and look inside its head. Whatever you train stays in your browser, and can go on learning another day.
 
 [![A falcon learns in the browser: a match on the left, and on the right its progress and where it would stand on the leaderboard](docs/train.gif)](https://jlamprou.github.io/play/lab/#train)
 
 *A falcon in its first three minutes, filmed at five moments. It begins by catching nothing, and ends with 62 birds a minute: second place.*
 
-**Your own code, still in your browser:** Flock Lab has [an editor with the template](https://jlamprou.github.io/play/lab/#yours). Change the network or the whole method, press Run, and watch it fly while it learns. It runs on your processor or your graphics card, with a small version of PyTorch that has its names, for as long as you like. "Open as code" turns what you put together with the buttons into a `train.py`. At the end you download the finished folder.
+**Your own code, still in your browser:** the buttons write a `train.py`, and that is what runs. Turn to [Code](https://jlamprou.github.io/play/lab/#yours) to see it. Change the recipe, the network or the whole method, press Run, and watch it fly while it learns. It runs on up to six cores of your processor or on your graphics card, with a small version of PyTorch that has its names, for as long as you like. At the end you download the finished folder.
 
 [![The editor in Flock Lab: the network of a falcon in Python, next to the buttons that run it](docs/code.png)](https://jlamprou.github.io/play/lab/#yours)
 
@@ -43,7 +43,7 @@ node flock.mjs play solitary models/predator/my-falcon/model.onnx
 ```
 
 - `model.py` is the network. Change it as you like.
-- `train.py` is the method. It comes with a plain PPO that learns in minutes on a normal computer. Replace it with anything. `--minutes inf` goes on until you stop it.
+- `train.py` is the method. It comes with a plain PPO that learns in minutes on a normal computer. Replace it with anything. `--minutes inf` goes on until you stop it, and `--resume` goes on from the last time.
 - `python/flock.py` is the sky in PyTorch. It plays many games at once, on a processor or a graphics card.
 - `flock.export(net, "model.onnx", "predator")` writes the file. If that fails on your version of PyTorch, install the `onnx` package.
 - **No learning at all?** `template/predator-heuristic` and `template/prey-heuristic` are for rules that you write yourself. `model.py` is the rule, and `train.py` plays it and writes `model.onnx`.
@@ -62,7 +62,7 @@ def recipe(t, minute, rates):            # t goes from 0 to 1. rates: birds caug
     )
 ```
 
-- An opponent is anybody on the leaderboard, a built-in rule, an `.onnx` file, or a function of your own. `official("prey")` are the ones that the leaderboard uses now. `"rival"` is a network for the other side that learns at the same time, and `"rival, earlier"` is how it was before.
+- An opponent is anybody on the leaderboard, a built-in rule, an `.onnx` file, or a function of your own. `official("prey")` are the ones that the leaderboard uses now. `"earlier/*.onnx"` is all models in a folder, another one in every round. `"rival"` is a network for the other side that learns at the same time, and `"rival, earlier"` is how it was before. `rival=dict(against=..., reward=...)` is what the rival itself practises.
 - `template/recipes` has some to begin with: easy first and then harder, more games against the hardest, an arms race, changing worlds, help that fades.
 - `python/practice.py` has the parts, if you write a method of your own: `Opponents` shares the games between several opponents, and `adapt` gives more games to whoever is hardest.
 
@@ -80,6 +80,7 @@ live.show(net, "predator", {"Boids": 120, "solitary": 38})   # the model, and a 
 live.log(loss=0.31, entropy=1.2)                             # any numbers, each with its own small chart
 live.note("Now against Champion")                            # marks this moment on the chart
 live.sky(sky)                                                # after every step: films the practice, in whatever world
+live.average(net.parameters())                               # after every round: lets the lab use several cores at once
 ```
 
 ## Send in a model

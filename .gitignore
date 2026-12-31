@@ -2,3 +2,5 @@ node_modules
 __pycache__
 trace.json
 *.log
+# What a training leaves, to go on another day
+*.pt

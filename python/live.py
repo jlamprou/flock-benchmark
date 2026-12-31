@@ -6,6 +6,7 @@
     live.log(loss=0.31, entropy=1.2)                # any numbers of your own, each with its own small chart
     live.note("Now against Champion")               # marks this moment on the chart
     live.sky(sky)                                   # films the practice: after every step
+    live.average(weights)                           # lets the lab use every core of the processor: after every round
 
 Then open https://jlamprou.github.io/play/lab/#yours and press Connect. The page asks this program for the newest model.
 Nothing leaves your computer: only programs on it can ask, and of all websites only Flock Lab.
@@ -49,7 +50,7 @@ class Line:
             self.join *= 2
 
 
-lines, notes = {}, []  # lines: (side or "", name) -> Line
+lines, notes, shares = {}, [], {}  # lines: (side or "", name) -> Line. shares: how much each opponent plays, from practice.py
 
 
 def draw(t, group, values):
@@ -69,6 +70,29 @@ def note(text):
     """Marks this moment on the chart: live.note("Now against Champion")."""
     notes.append([round(time.time() - began, 1), str(text)[:60]])
     del notes[:-40]
+
+
+rank, copies = 0, 1  # in the lab there can be several copies of one training. Here there is only this one
+
+
+def minutes():
+    """Since it began."""
+    return (time.time() - began) / 60
+
+
+def same(weights):
+    """In the lab, every copy begins with the weights of the first one."""
+
+
+def average(weights, numbers=None):
+    """In the lab, a training that calls this runs on several cores at once. Every copy plays games of its own, and here they agree
+    on the average of what they have learned. numbers: such as the rates. They are averaged too, and given back."""
+    return numbers or {}
+
+
+def mixed(side, wanted):
+    """The buttons on the page can change the shares while it trains. Here they stay as they are."""
+    return wanted
 
 
 film = {"frames": [], "who": None, "next": 0, "version": 0}
@@ -179,7 +203,7 @@ def packed(net, side):
 
 def show(net, side, catches=None, left=None, name=None, every=4):
     """net: None only hands over your numbers and notes. side: "prey" or "predator". catches: a minute, in your practice, or a dict with one number for each opponent. left: seconds until the end, if you know it.
-    A new model is only prepared every few seconds, so this can be called in every round."""
+    A new model is only prepared every few seconds, so this can be called in every round. Tells whether it was this time."""
     if net is None:
         run["numbers"], run["notes"], run["seconds"] = draw(0, "", {}), list(notes), round(time.time() - began, 1)
         return start()
@@ -193,8 +217,9 @@ def show(net, side, catches=None, left=None, name=None, every=4):
     if catches is not None:
         draw(m["seconds"], side, {"": catches})
     m["points"] = list(lines[side, ""].points) if (side, "") in lines else []
-    m["numbers"], m["notes"] = draw(0, "", {}), list(notes)
-    if side not in files or now - m.get("at", 0) > every or isinstance(net, (str, Path, bytes, bytearray)):
+    m["numbers"], m["notes"], m["shares"] = draw(0, "", {}), list(notes), shares.get(side)
+    if new := side not in files or now - m.get("at", 0) > every or isinstance(net, (str, Path, bytes, bytearray)):
         files[side] = (m["version"] + 1, packed(net, side))
         m["version"], m["at"] = m["version"] + 1, time.time()
     start()
+    return new
