@@ -471,10 +471,24 @@ function shared(...all) {
   });
 }
 var addRow = (o, at, n, a, i, u, b, j, v) => {
-  for (let k = 0; k < n; k++, i += u, j += v) o[at + k] = a[i] + b[j];
+  if (u && v) for (let k = 0; k < n; k++) o[at + k] = a[i + k] + b[j + k];
+  else if (v) {
+    const w = a[i];
+    for (let k = 0; k < n; k++) o[at + k] = w + b[j + k];
+  } else {
+    const w = b[j];
+    for (let k = 0; k < n; k++) o[at + k] = a[i + k] + w;
+  }
 };
 var mulRow = (o, at, n, a, i, u, b, j, v) => {
-  for (let k = 0; k < n; k++, i += u, j += v) o[at + k] = a[i] * b[j];
+  if (u && v) for (let k = 0; k < n; k++) o[at + k] = a[i + k] * b[j + k];
+  else if (v) {
+    const w = a[i];
+    for (let k = 0; k < n; k++) o[at + k] = w * b[j + k];
+  } else {
+    const w = b[j];
+    for (let k = 0; k < n; k++) o[at + k] = a[i + k] * w;
+  }
 };
 function pair(a, b, f, row) {
   const same = a.s.length === b.s.length && a.s.every((v2, i) => v2 === b.s[i]), s = same ? a.s : shared(a.s, b.s), whole2 = a.d instanceof Float64Array && b.d instanceof Float64Array, out = whole2 ? { s, d: new Float64Array(size(s)) } : make(s);
@@ -487,6 +501,11 @@ function pair(a, b, f, row) {
   }
   const n = s.at(-1), x = a.s.length ? a.s : [1], y = b.s.length ? b.s : [1], u = x.at(-1) === 1 ? 0 : 1, v = y.at(-1) === 1 ? 0 : 1;
   if (!n) return out;
+  const rows = out.d.length / n, long = (t) => size(t.slice(0, -1)), p = long(x), q = long(y);
+  if ((p === rows || p === 1) && (q === rows || q === 1)) {
+    for (let i = 0; i < rows; i++) go(out.d, i * n, n, a.d, p === 1 ? 0 : u ? i * n : i, u, b.d, q === 1 ? 0 : v ? i * n : i, v);
+    return out;
+  }
   walk(s.slice(0, -1), [x.slice(0, -1), y.slice(0, -1)], (i, at) => go(out.d, i * n, n, a.d, u ? at[0] * n : at[0], u, b.d, v ? at[1] * n : at[1], v));
   return out;
 }
@@ -693,9 +712,11 @@ var OPS = {
   },
   Concat: (all, a) => {
     const x = all, k = axisOf(a.axis?.i ?? 0, x[0].s.length), s = x[0].s.map((v, i) => i === k ? x.reduce((sum, t) => sum + t.s[k], 0) : v), d = x.every((t) => t.d instanceof Float64Array) ? new Float64Array(size(s)) : make(s).d, before = size(s.slice(0, k));
-    for (let i = 0, at = 0; i < before; i++) for (const t of x) {
-      const n = t.d.length / before;
-      d.set(t.d.subarray(i * n, (i + 1) * n), at);
+    const long = x.map((t) => t.d.length / before);
+    for (let i = 0, at = 0; i < before; i++) for (let j = 0; j < x.length; j++) {
+      const n = long[j], from = i * n, t = x[j].d;
+      if (n > 32) d.set(t.subarray(from, from + n), at);
+      else for (let q = 0; q < n; q++) d[at + q] = t[from + q];
       at += n;
     }
     return { s, d };
@@ -748,7 +769,12 @@ var OPS = {
     return out;
   },
   Where: ([c, x, y]) => {
-    const s = shared(c.s, x.s, y.s), out = x.d instanceof Float64Array ? { s, d: new Float64Array(size(s)) } : make(s);
+    const s = shared(c.s, x.s, y.s), out = x.d instanceof Float64Array ? { s, d: new Float64Array(size(s)) } : make(s), n = out.d.length, by = [c, x, y].map((t) => t.d.length === n ? 1 : t.d.length === 1 ? 0 : -1);
+    if (!by.includes(-1)) {
+      const [t, u, v] = by;
+      for (let i = 0; i < n; i++) out.d[i] = c.d[i * t] ? x.d[i * u] : y.d[i * v];
+      return out;
+    }
     walk(s, [c.s, x.s, y.s], (i, [t, u, v]) => out.d[i] = c.d[t] ? x.d[u] : y.d[v]);
     return out;
   },
@@ -987,8 +1013,9 @@ function load(side, name) {
 }
 var clean = (v, most) => typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069<>`]/g, "").replace(/::+/g, ":").trim().slice(0, most) : "";
 var TEXT = /^[\w][\w.-]{0,60}\.(md|py|json|txt|toml|ya?ml)$/i;
+var LEFT = /^(\w[\w-]*\.pt|__pycache__)$/;
 function tidy(at, dir) {
-  const all = readdirSync(dir);
+  const all = readdirSync(dir).filter((f) => process.env.CI || !LEFT.test(f));
   let bytes = 0;
   if (all.length > 20) throw new Error(`${at} has more than 20 files. Please link to your code instead`);
   for (const f of all) {

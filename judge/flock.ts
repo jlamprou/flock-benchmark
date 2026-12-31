@@ -41,8 +41,10 @@ function load(side: Side, name: string): Pilot {
 const clean = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069<>`]/g, "").replace(/::+/g, ":").trim().slice(0, most) : "")
 // Next to the three files there may be training code to read. Nothing that runs by itself, hides something or points elsewhere
 const TEXT = /^[\w][\w.-]{0,60}\.(md|py|json|txt|toml|ya?ml)$/i
+// What a training leaves in the folder on your own computer. Git never sends it, so where submissions arrive nothing is left out
+const LEFT = /^(\w[\w-]*\.pt|__pycache__)$/
 function tidy(at: string, dir: string) {
-  const all = readdirSync(dir)
+  const all = readdirSync(dir).filter((f) => process.env.CI || !LEFT.test(f))
   let bytes = 0
   if (all.length > 20) throw new Error(`${at} has more than 20 files. Please link to your code instead`)
   for (const f of all) {
